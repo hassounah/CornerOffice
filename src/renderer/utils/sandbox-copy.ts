@@ -226,6 +226,11 @@ export const BUILD_CONFIRM_COPY = `${IMAGE_SIZE_COPY}, takes several minutes. Th
 export const IMAGE_READY_COPY = "Image ready. Press Start when you're ready."
 export const IMAGE_BUILDING_REASON = 'The image is still building.'
 export const BUILD_FAILED_COPY = 'The image build did not finish. Start again to build it.'
+/** The failed-build line: names the extra packages apk could not install, or the generic copy when none are known. */
+export function buildFailedCopy(failedPackages: readonly string[]): string {
+  if (failedPackages.length === 0) return BUILD_FAILED_COPY
+  return `The image build failed: apk could not install ${failedPackages.join(', ')}. Remove them (and add the right names) under Settings → Sandbox → Toolchains → Extra packages, then rebuild.`
+}
 /** Shown in sandbox mode: the first session in a new sandbox stops at Claude Code's folder-trust prompt (README, First-run prompts). Lives in the Claude descriptor. */
 export { TRUST_PROMPT_COPY }
 /** The Sandbox option while the status is still loading. */

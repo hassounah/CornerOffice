@@ -8,6 +8,7 @@ import type { AgentId } from '../agents/descriptors'
 import { getHandler } from '../agents/registry'
 import { DockerError } from './docker-runner'
 import type { DockerRunner } from './docker-runner'
+import { parseApkSelectFailures } from './sandbox-packages'
 import { SANDBOX_IMAGE, LABEL, buildArgv, imageInspectArgv, psArgv, inspectArgv, parseInspect } from './sandbox-spec'
 
 // ---------------------------------------------------------------------------
@@ -64,6 +65,8 @@ const ASSET_FILENAMES = ['Dockerfile', 'co-entrypoint.sh', 'dnsmasq-base.conf', 
 
 /** Output lines kept per build (`sandbox:buildProgress`, TRD §3.9.2). */
 const MAX_LOG_LINES = 500
+/** Lines kept per build to find apk's "unable to select packages" block; the shared build log spans builds. */
+const MAX_RECENT_LINES = 300
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -83,7 +86,7 @@ export type BuildPhase = 'running' | 'done' | 'failed' | 'cancelled'
 
 export type BuildResult =
   | { ok: true; imageId: string; recreatePendingNames: string[] }
-  | { ok: false; cancelled: boolean; detail: string | null }
+  | { ok: false; cancelled: boolean; detail: string | null; failedPackages: string[] }
 
 export interface SandboxImageIdentity {
   uid: number
@@ -113,7 +116,7 @@ export interface SandboxImageDeps {
 export interface SandboxImageCallbacks {
   /** The only thing a finished build calls (UX-C) — never anything session-related. */
   onBuildDone: (result: BuildResult) => void
-  onProgress?: (line: string, phase: BuildPhase) => void
+  onProgress?: (line: string, phase: BuildPhase, failedPackages?: readonly string[]) => void
 }
 
 export interface SandboxImageService {
@@ -326,8 +329,11 @@ export function createSandboxImageService(deps: SandboxImageDeps, callbacks: San
       image,
     })
 
+    const recent: string[] = []
     const onLine = (line: string): void => {
       pushLog(line)
+      recent.push(line)
+      if (recent.length > MAX_RECENT_LINES) recent.shift()
       onProgress?.(line, 'running')
     }
 
@@ -336,15 +342,23 @@ export function createSandboxImageService(deps: SandboxImageDeps, callbacks: San
       streamResult = await docker.stream(argv, onLine, controller.signal)
     } catch (err) {
       if (controller.signal.aborted) {
-        const result: BuildResult = { ok: false, cancelled: true, detail: null }
+        const result: BuildResult = { ok: false, cancelled: true, detail: null, failedPackages: [] }
         onProgress?.('Build cancelled', 'cancelled')
         onBuildDone(result)
         return result
       }
       lastBuildFailed = true
       const detail = err instanceof DockerError ? err.stderrTail || null : null
-      onProgress?.(detail ?? 'Build failed', 'failed')
-      const result: BuildResult = { ok: false, cancelled: false, detail }
+      const failedPackages = parseApkSelectFailures(recent, chains.extraPackages ?? [])
+      if (failedPackages.length > 0) {
+        log.warn(`[sandbox-image] build failed: apk could not install ${failedPackages.length} extra package(s)`)
+      }
+      onProgress?.(
+        failedPackages.length > 0 ? `apk could not install: ${failedPackages.join(', ')}` : (detail ?? 'Build failed'),
+        'failed',
+        failedPackages,
+      )
+      const result: BuildResult = { ok: false, cancelled: false, detail, failedPackages }
       onBuildDone(result)
       return result
     }

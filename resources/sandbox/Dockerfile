@@ -5,7 +5,6 @@ ARG WITH_BUILD=1
 ARG AGENT_UID
 ARG AGENT_GID
 ARG AGENT_HOME
-# core (always) + plugin runtime (always, D4)
 RUN apk add --no-cache bash git curl ca-certificates iptables ipset bind-tools ripgrep jq gh libstdc++ \
       procps dnsmasq python-3.12 uv bun \
  && if [ "$WITH_NODE" = 1 ];  then apk add --no-cache nodejs-22 corepack && corepack enable; fi \
@@ -21,7 +20,7 @@ RUN chmod 0755 /opt/co-sandbox/co-entrypoint.sh /opt/co-sandbox/init-firewall.sh
  && mkdir -p "$AGENT_HOME/.corner-office/sandboxes" "$AGENT_HOME/.corner-office/events" \
  && chown -R "$AGENT_UID:$AGENT_GID" "$AGENT_HOME/.corner-office" && chmod -R 0755 "$AGENT_HOME/.corner-office" \
  && { find / -xdev -perm /6000 -type f -exec chmod a-s {} + || true; }
-# Extra system packages from config.json sandbox.extraPackages (validated by the app); own last root layer, setuid stripped again.
+# Extra packages from sandbox.extraPackages; setuid stripped again.
 ARG EXTRA_PACKAGES=""
 RUN if [ -n "$EXTRA_PACKAGES" ]; then apk add --no-cache $EXTRA_PACKAGES \
       && { find / -xdev -perm /6000 -type f -exec chmod a-s {} + || true; }; fi

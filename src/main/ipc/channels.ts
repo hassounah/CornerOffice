@@ -191,6 +191,9 @@ export const SANDBOX_CHANNELS = {
   GET_SETTINGS: 'sandbox:getSettings',
   UPDATE_SETTINGS: 'sandbox:updateSettings',
   GET_BLOCKED: 'sandbox:getBlocked',
+  LOOKUP_PACKAGE: 'sandbox:lookupPackage',
+  REFRESH_PACKAGE_INDEX: 'sandbox:refreshPackageIndex',
+  GET_PACKAGE_INDEX_INFO: 'sandbox:getPackageIndexInfo',
   // Push channels
   CHANGED: 'sandbox:changed',
   BUILD_PROGRESS: 'sandbox:buildProgress',

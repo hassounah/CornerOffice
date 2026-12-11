@@ -92,7 +92,7 @@ function status(
 
 function setup(s: SandboxStatus = status()): void {
   api.getStatus.mockResolvedValue(ok(s))
-  useSandboxStore.setState({ status: { ws: s }, build: { running: false, lines: [], phase: 'idle', requestedFor: null }, environment: null })
+  useSandboxStore.setState({ status: { ws: s }, build: { running: false, lines: [], phase: 'idle', requestedFor: null, failedPackages: [] }, environment: null })
 }
 
 beforeEach(() => {
@@ -740,7 +740,8 @@ describe('StartSessionChooser — trust prompt, Unrestricted announcement and st
     await userEvent.click(retry)
     await vi.waitFor(() => expect(radio('Sandbox')).not.toHaveAttribute('aria-disabled'))
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
-    expect(radio('Host')).toHaveFocus()
+    // Focus moves in a later effect than the re-enable, so wait for it too (it raced under the coverage run).
+    await vi.waitFor(() => expect(radio('Host')).toHaveFocus())
   })
 
   it('a failed check does not leave focus armed: Docker coming back later does not steal it', async () => {
@@ -833,7 +834,7 @@ describe('StartSessionChooser — build flow (UX-C)', () => {
   })
 
   it('a build for another workspace is not shown here', async () => {
-    useSandboxStore.setState({ build: { running: true, lines: ['x'], phase: 'running', requestedFor: { slug: 'other', permissionMode: 'skip', networkMode: 'allowlist' } } })
+    useSandboxStore.setState({ build: { running: true, lines: ['x'], phase: 'running', requestedFor: { slug: 'other', permissionMode: 'skip', networkMode: 'allowlist' }, failedPackages: [] } })
     renderChooser()
     expect(screen.queryByText(/Building the image/)).toBeNull()
   })
@@ -1521,6 +1522,13 @@ describe('StartSessionChooser — dialog behaviour (5.4 UX fix)', () => {
       expect(useSandboxStore.getState().build.requestedFor).toBeNull()
     })
 
+    it('names the packages apk could not install when the build failed because of them', async () => {
+      api.buildImage.mockResolvedValue(ok({ ok: false, cancelled: false, detail: null, failedPackages: ['nosuchpkg'] }))
+      await startIntoMissingImage()
+      await userEvent.click(screen.getByRole('button', { name: 'Build' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/apk could not install nosuchpkg/)
+    })
+
     it('does not replay a failed build on a later open', async () => {
       api.buildImage.mockResolvedValue(ok({ ok: false, cancelled: false, detail: null }))
       await startIntoMissingImage()
@@ -1534,7 +1542,7 @@ describe('StartSessionChooser — dialog behaviour (5.4 UX fix)', () => {
     })
 
     it('keeps the Settings build log and phase when the request is released', async () => {
-      useSandboxStore.setState({ build: { running: false, lines: ['a', 'b'], phase: 'done', requestedFor: { slug: 'ws', permissionMode: 'skip', networkMode: 'allowlist' } } })
+      useSandboxStore.setState({ build: { running: false, lines: ['a', 'b'], phase: 'done', requestedFor: { slug: 'ws', permissionMode: 'skip', networkMode: 'allowlist' }, failedPackages: [] } })
       renderChooser()
       const { build } = useSandboxStore.getState()
       expect(build.requestedFor).toBeNull()
@@ -1543,7 +1551,7 @@ describe('StartSessionChooser — dialog behaviour (5.4 UX fix)', () => {
     })
 
     it('still shows a build that is running when the chooser opens', () => {
-      useSandboxStore.setState({ build: { running: true, lines: ['Step 1'], phase: 'running', requestedFor: { slug: 'ws', permissionMode: 'skip', networkMode: 'allowlist' } } })
+      useSandboxStore.setState({ build: { running: true, lines: ['Step 1'], phase: 'running', requestedFor: { slug: 'ws', permissionMode: 'skip', networkMode: 'allowlist' }, failedPackages: [] } })
       renderChooser()
       expect(screen.getByRole('status')).toHaveTextContent('Building the image… Step 1')
     })

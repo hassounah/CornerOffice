@@ -172,7 +172,35 @@ export type RecreateResult =
   | { ok: false; code: 'AGENT_CONFIG_INVALID'; detail: string | null; agentId: AgentId }
 
 /** `sandbox:buildImage` outcome. `detail` is fixed copy, never raw docker output. */
-export type BuildImageResult = { ok: true } | { ok: false; cancelled: boolean; detail: string | null }
+export type BuildImageResult =
+  | { ok: true }
+  | { ok: false; cancelled: boolean; detail: string | null; failedPackages: string[] }
+
+export interface PackageSuggestion {
+  name: string
+  /** Set when the suggestion came from a command the package provides (`cmd:<command>`). */
+  command: string | null
+}
+
+/** `fetch-failed`: the server couldn't be reached; `bad-index`: a download arrived but couldn't be used. */
+export type PackageIndexFailure = 'fetch-failed' | 'bad-index' | 'unsupported-arch'
+
+export type PackageLookupResult =
+  | { status: 'found'; name: string }
+  | { status: 'suggestions'; suggestions: PackageSuggestion[] }
+  /** Only when there is no usable cache. */
+  | { status: 'unavailable'; reason: PackageIndexFailure }
+
+export interface PackageIndexInfo {
+  /** ISO time of the cached index; null means no cache. */
+  fetchedAt: string | null
+  packageCount: number | null
+}
+
+export type PackageIndexRefreshResult =
+  | ({ ok: true } & PackageIndexInfo)
+  /** The previous cache, if any, stays in use. */
+  | { ok: false; reason: PackageIndexFailure }
 
 export interface SandboxSettingsView {
   /** python/uv/bun are locked on (D4) — only these three are user-toggleable. */
@@ -180,6 +208,7 @@ export interface SandboxSettingsView {
   defaultAllowlist: readonly string[]
   globalAllowlist: string[]
   workspaceAllowlists: Record<string, string[]>
+  extraPackages: string[]
 }
 
 export interface BlockedEntry {
@@ -219,6 +248,8 @@ export interface SandboxChangedPush {
 export interface BuildProgressPush {
   line: string
   phase: 'running' | 'done' | 'failed' | 'cancelled'
+  /** Set on the `failed` push: the configured packages the build could not install. */
+  failedPackages?: string[]
 }
 
 export interface BlockedPush {

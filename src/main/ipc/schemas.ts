@@ -3,6 +3,7 @@ import { LEGACY_AGENT_ID, getDescriptor } from '../agents/descriptors'
 import { AgentIdSchema } from '../agents/agent-id-schema'
 import { hasGitSegment } from '../services/repo-path'
 import { AllowlistEntrySchema } from '../services/sandbox-allowlist'
+import { EXTRA_PACKAGE_RE, MAX_EXTRA_PACKAGES } from '../services/sandbox-packages'
 import { SANDBOX_SLUG_RE } from '../services/sandbox-spec'
 import { AbsPath, REALM_LOCATIONS, WorkspaceIdSchema } from '../services/stores'
 import { OFFICE_PALETTE_IDS } from '../types/appearance'
@@ -453,9 +454,13 @@ export const SandboxUpdateSettingsSchema = z
       .object({ workspaceSlug: SandboxSlugSchema, entries: z.array(AllowlistEntrySchema).max(200) })
       .strict()
       .optional(),
+    extraPackages: z.array(z.string().regex(EXTRA_PACKAGE_RE)).max(MAX_EXTRA_PACKAGES).optional(),
   })
   .strict()
 export const SandboxGetBlockedSchema = SandboxSlugOnly
+export const SandboxLookupPackageSchema = z.object({ name: z.string().regex(EXTRA_PACKAGE_RE) }).strict()
+export const SandboxRefreshPackageIndexSchema = SandboxNoInput
+export const SandboxGetPackageIndexInfoSchema = SandboxNoInput
 
 export type ShellOpenExternalInput = z.infer<typeof ShellOpenExternalSchema>
 export type CodeGetStatusInput = z.infer<typeof CodeGetStatusSchema>
@@ -476,3 +481,4 @@ export type SandboxRecreateInput = z.infer<typeof SandboxRecreateSchema>
 export type SandboxBuildImageInput = z.infer<typeof SandboxBuildImageSchema>
 export type SandboxUpdateSettingsInput = z.infer<typeof SandboxUpdateSettingsSchema>
 export type SandboxGetBlockedInput = z.infer<typeof SandboxGetBlockedSchema>
+export type SandboxLookupPackageInput = z.infer<typeof SandboxLookupPackageSchema>

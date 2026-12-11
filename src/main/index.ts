@@ -1,7 +1,7 @@
 // Must stay the first import: it sizes libuv's threadpool before any other module evaluates (#0039, C-2).
 import './threadpool'
 import log from 'electron-log/main'
-import { app, BrowserWindow, session, Tray, Menu, nativeImage, screen, Notification as ElectronNotification, ipcMain } from 'electron'
+import { app, BrowserWindow, session, Tray, Menu, nativeImage, screen, Notification as ElectronNotification, ipcMain, net } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
@@ -44,6 +44,7 @@ import { runQuitSequence } from './services/quit-sequence'
 import { listSandboxEventFiles } from './services/event-attribution'
 import { createDockerRunner, createRefusingDockerRunner } from './services/docker-runner'
 import { createSandboxImageService, resolveBuildContext } from './services/sandbox-image'
+import { createPackageIndexService } from './services/sandbox-package-index'
 import { createSandboxManager, sandboxSettings } from './services/sandbox-manager'
 import type { SandboxManagerService } from './services/sandbox-manager'
 import { resolveRealHome, sandboxPaths } from './services/sandbox-paths'
@@ -866,7 +867,8 @@ async function initialize(): Promise<void> {
       toolchains: () => ({ ...currentSandboxConfig().toolchains, extraPackages: currentSandboxConfig().extraPackages }),
     },
     {
-      onProgress: (line, phase) => sandboxPush.buildProgress({ line, phase }),
+      onProgress: (line, phase, failedPackages) =>
+        sandboxPush.buildProgress({ line, phase, ...(failedPackages?.length ? { failedPackages: [...failedPackages] } : {}) }),
       onBuildDone: (result) => {
         const requestedFor = buildRequester.take()
         if (appState.sandboxManager) {
@@ -941,6 +943,12 @@ async function initialize(): Promise<void> {
           get: currentSandboxConfig,
           update: updateSandboxConfig,
         },
+        // Created only outside a profile; nothing runs until an IPC call asks for a lookup.
+        packageIndex: createPackageIndexService({
+          cacheDir: path.join(coHome(), 'cache'),
+          arch: process.arch,
+          fetch: (url, init) => net.fetch(url, init),
+        }),
         workspaceSlugs: () => Array.from(appState.workspaces.keys()),
         noteBuildRequester: buildRequester.note,
         recordSessionStart: rememberSessionStart,

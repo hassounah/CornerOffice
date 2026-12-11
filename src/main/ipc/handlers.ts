@@ -89,6 +89,9 @@ import {
   SandboxGetSettingsSchema,
   SandboxUpdateSettingsSchema,
   SandboxGetBlockedSchema,
+  SandboxLookupPackageSchema,
+  SandboxRefreshPackageIndexSchema,
+  SandboxGetPackageIndexInfoSchema,
   SessionGetDefaultsSchema,
   AgentsGetHostAvailabilitySchema,
 } from './schemas'
@@ -398,6 +401,9 @@ export function registerHandlers(codeHandlerDeps?: {
     [SANDBOX_CHANNELS.GET_SETTINGS, SandboxGetSettingsSchema],
     [SANDBOX_CHANNELS.UPDATE_SETTINGS, SandboxUpdateSettingsSchema],
     [SANDBOX_CHANNELS.GET_BLOCKED, SandboxGetBlockedSchema],
+    [SANDBOX_CHANNELS.LOOKUP_PACKAGE, SandboxLookupPackageSchema],
+    [SANDBOX_CHANNELS.REFRESH_PACKAGE_INDEX, SandboxRefreshPackageIndexSchema],
+    [SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO, SandboxGetPackageIndexInfoSchema],
   ]
   for (const [channel, schema] of sandboxStubs) {
     ipcMain.handle(channel, wrapCodeHandler(notReadyStub(), schema, codeWrapDeps) as HandlerFn)

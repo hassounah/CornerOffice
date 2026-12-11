@@ -203,6 +203,9 @@ export const api = {
     getSettings: () => ipcRenderer.invoke('sandbox:getSettings', {}),
     updateSettings: (patch: unknown) => ipcRenderer.invoke('sandbox:updateSettings', patch),
     getBlocked: (workspaceSlug: string) => ipcRenderer.invoke('sandbox:getBlocked', { workspaceSlug }),
+    lookupPackage: (name: string) => ipcRenderer.invoke('sandbox:lookupPackage', { name }),
+    refreshPackageIndex: () => ipcRenderer.invoke('sandbox:refreshPackageIndex', {}),
+    getPackageIndexInfo: () => ipcRenderer.invoke('sandbox:getPackageIndexInfo', {}),
   },
 
   /**

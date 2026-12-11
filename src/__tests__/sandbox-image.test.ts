@@ -490,7 +490,7 @@ describe('build()', () => {
     service.cancel()
     const result = await buildPromise
 
-    expect(result).toEqual({ ok: false, cancelled: true, detail: null })
+    expect(result).toEqual({ ok: false, cancelled: true, detail: null, failedPackages: [] })
     expect(onBuildDone).toHaveBeenCalledWith(result)
     expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), 'cancelled')
   })
@@ -506,9 +506,56 @@ describe('build()', () => {
     docker.script(['image', 'inspect'], { error: { kind: 'failed', exitCode: 1 } })
 
     const result = await service.build({ rebuild: false })
-    expect(result).toEqual({ ok: false, cancelled: false, detail: 'build blew up' })
+    expect(result).toEqual({ ok: false, cancelled: false, detail: 'build blew up', failedPackages: [] })
     expect(onBuildDone).toHaveBeenCalledWith(result)
-    expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), 'failed')
+    expect(onProgress).toHaveBeenLastCalledWith(expect.any(String), 'failed', [])
+  })
+
+  it('names the configured extra packages apk could not select, from this build\'s own output', async () => {
+    const { service, docker, onProgress } = await makeService({
+      toolchains: { ...TOOLCHAINS, extraPackages: ['nosuchpkg', 'xvfb'] },
+    })
+    docker.setStreamLines([
+      '#9 0.412 ERROR: unable to select packages:',
+      '#9 0.412   nosuchpkg (no such package):',
+      '#9 0.412       required by: world[nosuchpkg]',
+    ])
+    docker.script(['build'], { error: { kind: 'failed', exitCode: 1, stderrTail: 'preamble only' } })
+    docker.script(['image', 'inspect'], { error: { kind: 'failed', exitCode: 1 } })
+
+    const result = await service.build({ rebuild: false })
+    expect(result).toEqual({ ok: false, cancelled: false, detail: 'preamble only', failedPackages: ['nosuchpkg'] })
+    expect(onProgress).toHaveBeenLastCalledWith('apk could not install: nosuchpkg', 'failed', ['nosuchpkg'])
+  })
+
+  it('does not blame a configured package for a failing core package, and keeps no lines across builds', async () => {
+    const { service, docker } = await makeService({ toolchains: { ...TOOLCHAINS, extraPackages: ['xvfb'] } })
+    docker.setStreamLines(['ERROR: unable to select packages:', '  python-3.12 (no such package):'])
+    docker.script(['build'], { error: { kind: 'failed', exitCode: 1 } })
+    docker.script(['image', 'inspect'], { error: { kind: 'failed', exitCode: 1 } })
+    const first = await service.build({ rebuild: false })
+    expect(first).toMatchObject({ ok: false, failedPackages: [] })
+
+    docker.setStreamLines(['ERROR: unable to select packages:', '  xvfb (no such package):'])
+    const second = await service.build({ rebuild: false })
+    expect(second).toMatchObject({ ok: false, failedPackages: ['xvfb'] })
+    docker.setStreamLines(['unrelated line'])
+    const third = await service.build({ rebuild: false })
+    expect(third).toMatchObject({ ok: false, failedPackages: [] })
+  })
+
+  it('finds the apk block among many lines but not once 300 later lines pushed it out', async () => {
+    const { service, docker } = await makeService({ toolchains: { ...TOOLCHAINS, extraPackages: ['xvfb'] } })
+    const block = ['ERROR: unable to select packages:', '  xvfb (no such package):']
+    const filler = (n: number): string[] => Array.from({ length: n }, (_, i) => `step ${i}`)
+    docker.script(['build'], { error: { kind: 'failed', exitCode: 1 } })
+    docker.script(['image', 'inspect'], { error: { kind: 'failed', exitCode: 1 } })
+
+    docker.setStreamLines([...filler(100), ...block, ...filler(100)])
+    expect(await service.build({ rebuild: false })).toMatchObject({ failedPackages: ['xvfb'] })
+
+    docker.setStreamLines([...block, ...filler(300)])
+    expect(await service.build({ rebuild: false })).toMatchObject({ failedPackages: [] })
   })
 
   it('getBuildLog keeps only the last 500 lines', async () => {

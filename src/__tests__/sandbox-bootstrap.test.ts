@@ -221,7 +221,7 @@ describe('onImageBuildDone', () => {
     const manager = { markRecreatePending: vi.fn() }
     const hooks = { onChanged: vi.fn(), onImageReady: vi.fn() }
 
-    onImageBuildDone({ ok: false, cancelled: true, detail: null }, manager, hooks)
+    onImageBuildDone({ ok: false, cancelled: true, detail: null, failedPackages: [] }, manager, hooks)
 
     expect(manager.markRecreatePending).not.toHaveBeenCalled()
     expect(hooks.onImageReady).not.toHaveBeenCalled()

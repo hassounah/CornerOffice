@@ -31,6 +31,8 @@ import {
   STILL_STOPPING,
   RECREATED_COPY,
   forSkin,
+  BUILD_FAILED_COPY,
+  buildFailedCopy,
 } from '../renderer/utils/sandbox-copy'
 import type { StartFailureCode, HandOffFailureCode, DeleteFailureCode, RecreateFailureCode } from '../renderer/utils/sandbox-copy'
 import type { EligibilityReason, EligibilityWarning, RecreatePlan, SandboxStatus } from '../main/types/sandbox'
@@ -87,6 +89,19 @@ const ALL_CHANNEL: Record<SandboxStatus['channel'], true> = { connected: true, c
 const ALL_PLAN_REASONS: Record<RecreatePlan['reason'], true> = { image: true, 'mount-plan': true, port: true, 'new-container': true }
 
 const sorted = (o: object): string[] => Object.keys(o).sort()
+
+describe('buildFailedCopy', () => {
+  it('is the generic copy when no package is named', () => {
+    expect(buildFailedCopy([])).toBe(BUILD_FAILED_COPY)
+  })
+
+  it('names the packages apk could not install', () => {
+    expect(buildFailedCopy(['nosuchpkg'])).toBe(
+      'The image build failed: apk could not install nosuchpkg. Remove them (and add the right names) under Settings → Sandbox → Toolchains → Extra packages, then rebuild.',
+    )
+    expect(buildFailedCopy(['a', 'b'])).toContain('apk could not install a, b.')
+  })
+})
 
 describe('the copy maps are exhaustive', () => {
   it.each([

@@ -1171,7 +1171,7 @@ describe('SettingsChamber', () => {
       window.cornerOffice = {
         sandbox: {
           getEnvironment: vi.fn().mockResolvedValue({ data: { docker: 'ok', dockerVersion: '28.0.1', image: { state: 'ready', builtAt: null, sizeBytes: null } }, error: null }),
-          getSettings: vi.fn().mockResolvedValue({ data: { toolchains: { node: true, go: true, buildBase: true }, defaultAllowlist: ['github.com'], globalAllowlist: [], workspaceAllowlists: {} }, error: null }),
+          getSettings: vi.fn().mockResolvedValue({ data: { toolchains: { node: true, go: true, buildBase: true }, defaultAllowlist: ['github.com'], globalAllowlist: [], workspaceAllowlists: {}, extraPackages: [] }, error: null }),
           getSummaries: vi.fn().mockResolvedValue({ data: {}, error: null }),
           getStatus: vi.fn().mockResolvedValue({ data: null, error: null }),
           getBlocked: vi.fn().mockResolvedValue({ data: [], error: null }),
@@ -2189,7 +2189,7 @@ describe('WizardsStudy — sandbox sessions (6.1)', () => {
   it('"Show log" asks for the Armory with this workspace and opens the settings chamber', async () => {
     const user = userEvent.setup()
     useSandboxStore.setState({
-      build: { running: true, lines: ['Step 1'], phase: 'running', requestedFor: { slug: 'my-project', permissionMode: 'skip', networkMode: 'allowlist' } },
+      build: { running: true, lines: ['Step 1'], phase: 'running', requestedFor: { slug: 'my-project', permissionMode: 'skip', networkMode: 'allowlist' }, failedPackages: [] },
       settingsRequest: null,
     })
     mockTerminalStore.sessions = {}
@@ -2200,7 +2200,7 @@ describe('WizardsStudy — sandbox sessions (6.1)', () => {
 
     expect(useSandboxStore.getState().settingsRequest).toBe('my-project')
     expect(mockRealmStore.openOverlay).toHaveBeenCalledWith({ overlayId: 'settings-chamber', initialSection: 'sandbox' })
-    useSandboxStore.setState({ settingsRequest: null, build: { running: false, lines: [], phase: 'idle', requestedFor: null } })
+    useSandboxStore.setState({ settingsRequest: null, build: { running: false, lines: [], phase: 'idle', requestedFor: null, failedPackages: [] } })
   })
 
   describe('chooser request (the "Sandbox image is ready" notification)', () => {

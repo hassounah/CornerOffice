@@ -28,6 +28,9 @@ import {
   SandboxGetSettingsSchema,
   SandboxUpdateSettingsSchema,
   SandboxGetBlockedSchema,
+  SandboxLookupPackageSchema,
+  SandboxRefreshPackageIndexSchema,
+  SandboxGetPackageIndexInfoSchema,
 } from '../main/ipc/schemas'
 import { makeEvent, makeWrapDeps, foreignFrame } from './helpers/code-ipc-harness'
 
@@ -57,15 +60,19 @@ const VALID: Record<string, { schema: ZodTypeAny; input: unknown }> = {
   [SANDBOX_CHANNELS.GET_SETTINGS]: { schema: SandboxGetSettingsSchema, input: {} },
   [SANDBOX_CHANNELS.UPDATE_SETTINGS]: { schema: SandboxUpdateSettingsSchema, input: { globalAllowlist: ['example.com'] } },
   [SANDBOX_CHANNELS.GET_BLOCKED]: { schema: SandboxGetBlockedSchema, input: { workspaceSlug: SLUG } },
+  [SANDBOX_CHANNELS.LOOKUP_PACKAGE]: { schema: SandboxLookupPackageSchema, input: { name: 'ripgrep' } },
+  [SANDBOX_CHANNELS.REFRESH_PACKAGE_INDEX]: { schema: SandboxRefreshPackageIndexSchema, input: {} },
+  [SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO]: { schema: SandboxGetPackageIndexInfoSchema, input: {} },
 }
 
 describe('SANDBOX_CHANNELS', () => {
-  it('has the thirteen request channels and three push channels of TRD §3.13.1', () => {
+  it('has the sixteen request channels (13 + 3 package-index, #0041) and three push channels', () => {
     expect(Object.values(SANDBOX_CHANNELS).sort()).toEqual(
       [
         'sandbox:getEnvironment', 'sandbox:getStatus', 'sandbox:getSummaries', 'sandbox:startSession', 'sandbox:handOff',
         'sandbox:previewDelete', 'sandbox:delete', 'sandbox:recreate', 'sandbox:buildImage', 'sandbox:cancelBuild',
         'sandbox:getSettings', 'sandbox:updateSettings', 'sandbox:getBlocked',
+        'sandbox:lookupPackage', 'sandbox:refreshPackageIndex', 'sandbox:getPackageIndexInfo',
         'sandbox:changed', 'sandbox:buildProgress', 'sandbox:blocked',
       ].sort(),
     )
@@ -133,10 +140,30 @@ describe('request schemas', () => {
   })
 
 
-  it('updateSettings toolchains are the three booleans only: extraPackages is config-only', () => {
+  it('updateSettings toolchains are the three booleans only', () => {
     expect(SandboxUpdateSettingsSchema.safeParse({ toolchains: { node: true, go: true, buildBase: true } }).success).toBe(true)
     expect(SandboxUpdateSettingsSchema.safeParse({ toolchains: { node: true, go: true, buildBase: true, electron: true } }).success).toBe(false)
-    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: ['xvfb'] }).success).toBe(false)
+  })
+
+  it('updateSettings accepts extraPackages, rejects invalid names and more than 64 entries', () => {
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: ['xvfb', 'libstdc++-dev'] }).success).toBe(true)
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: [] }).success).toBe(true)
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: ['Xvfb'] }).success).toBe(false)
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: ['a b'] }).success).toBe(false)
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: ['--no-cache'] }).success).toBe(false)
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: [1] }).success).toBe(false)
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `pkg${i}`)
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: many(64) }).success).toBe(true)
+    expect(SandboxUpdateSettingsSchema.safeParse({ extraPackages: many(65) }).success).toBe(false)
+  })
+
+  it('lookupPackage rejects upper case, spaces, =, length 65 and extra keys', () => {
+    for (const bad of ['Ripgrep', 'a b', 'a=1', 'a'.repeat(65), '', '-x']) {
+      expect(SandboxLookupPackageSchema.safeParse({ name: bad }).success).toBe(false)
+    }
+    expect(SandboxLookupPackageSchema.safeParse({ name: 'a'.repeat(64) }).success).toBe(true)
+    expect(SandboxLookupPackageSchema.safeParse({ name: 'rg', extra: 1 }).success).toBe(false)
+    expect(SandboxLookupPackageSchema.safeParse({}).success).toBe(false)
   })
 
   it('updateSettings validates allowlist entries and caps both lists at 200', () => {

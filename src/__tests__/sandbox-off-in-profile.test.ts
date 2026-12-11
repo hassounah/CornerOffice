@@ -37,9 +37,19 @@ const VALID_INPUT: Record<string, unknown> = {
   [SANDBOX_CHANNELS.GET_SETTINGS]: {},
   [SANDBOX_CHANNELS.UPDATE_SETTINGS]: { globalAllowlist: ['example.com'] },
   [SANDBOX_CHANNELS.GET_BLOCKED]: { workspaceSlug: SLUG },
+  [SANDBOX_CHANNELS.LOOKUP_PACKAGE]: { name: 'ripgrep' },
+  [SANDBOX_CHANNELS.REFRESH_PACKAGE_INDEX]: {},
+  [SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO]: {},
 }
 
-const READS = [SANDBOX_CHANNELS.GET_ENVIRONMENT, SANDBOX_CHANNELS.GET_STATUS, SANDBOX_CHANNELS.GET_SUMMARIES, SANDBOX_CHANNELS.GET_SETTINGS, SANDBOX_CHANNELS.GET_BLOCKED] as string[]
+const READS = [
+  SANDBOX_CHANNELS.GET_ENVIRONMENT,
+  SANDBOX_CHANNELS.GET_STATUS,
+  SANDBOX_CHANNELS.GET_SUMMARIES,
+  SANDBOX_CHANNELS.GET_SETTINGS,
+  SANDBOX_CHANNELS.GET_BLOCKED,
+  SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO,
+] as string[]
 const MUTATIONS = INVOKE_CHANNELS.filter((c) => !READS.includes(c))
 
 /** Every path under `dir` with its size and mtime, so any create, write, rename or delete shows up. */
@@ -125,7 +135,9 @@ describe('buildOffSandboxHandlers', () => {
       toolchains: { node: true, go: true, buildBase: true },
       globalAllowlist: [],
       workspaceAllowlists: {},
+      extraPackages: [],
     })
+    expect((await call(SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO)).data).toEqual({ fetchedAt: null, packageCount: null })
   })
 
   it.each(MUTATIONS)('%s rejects with SANDBOX_OFF_IN_PROFILE and its fixed message', async (channel) => {

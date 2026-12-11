@@ -11,6 +11,7 @@ import type { AgentId } from '../agents/descriptors'
 import { assertAgentEnvName } from '../agents/handler'
 import type { AgentMountSpec } from '../agents/handler'
 import { SANDBOX_SLUG_RE, hasControlChar } from '../types/slugs'
+import { EXTRA_PACKAGE_RE } from './sandbox-packages'
 import { isAppFolder } from './anchored-paths'
 
 // ---------------------------------------------------------------------------
@@ -622,8 +623,9 @@ export function imageInspectArgv(image: string = SANDBOX_IMAGE): string[] {
   return ['image', 'inspect', '--format', '{{json .}}', image]
 }
 
-/** A Wolfi package name accepted in `sandbox.extraPackages`; checked again in `buildArgv` before it reaches the Dockerfile. */
-export const EXTRA_PACKAGE_RE = /^[a-z0-9][a-z0-9+._-]{0,63}$/
+// EXTRA_PACKAGE_RE (a Wolfi package name accepted in `sandbox.extraPackages`) lives in the pure
+// sandbox-packages module; it is checked again in `buildArgv` before it reaches the Dockerfile.
+export { EXTRA_PACKAGE_RE }
 
 export interface BuildArgvOptions {
   rebuild: boolean

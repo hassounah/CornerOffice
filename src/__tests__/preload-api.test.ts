@@ -542,6 +542,9 @@ describe('sandbox preload API', () => {
     ['getSettings', () => api.sandbox.getSettings(), 'sandbox:getSettings', {}],
     ['updateSettings', () => api.sandbox.updateSettings({ globalAllowlist: ['a.dev'] }), 'sandbox:updateSettings', { globalAllowlist: ['a.dev'] }],
     ['getBlocked', () => api.sandbox.getBlocked('my-ws'), 'sandbox:getBlocked', { workspaceSlug: 'my-ws' }],
+    ['lookupPackage', () => api.sandbox.lookupPackage('ripgrep'), 'sandbox:lookupPackage', { name: 'ripgrep' }],
+    ['refreshPackageIndex', () => api.sandbox.refreshPackageIndex(), 'sandbox:refreshPackageIndex', {}],
+    ['getPackageIndexInfo', () => api.sandbox.getPackageIndexInfo(), 'sandbox:getPackageIndexInfo', {}],
   ]
 
   it.each(calls)('sandbox.%s invokes its channel with the documented payload', async (_name, call, channel, payload) => {
