@@ -5,8 +5,11 @@
 // so nothing Node-only may be pulled in. A test enforces this (type-only imports are erased).
 import type { PackageSuggestion } from '../types/sandbox'
 
-/** A Wolfi package name accepted in `sandbox.extraPackages`; checked again in `buildArgv` before it reaches the Dockerfile. */
-export const EXTRA_PACKAGE_RE = /^[a-z0-9][a-z0-9+._-]{0,63}$/
+/**
+ * A Wolfi package name accepted in `sandbox.extraPackages`; checked again in `buildArgv` before it reaches the Dockerfile.
+ * Names containing `.apk` are rejected: apk treats such an argument as a local file path, not a package name.
+ */
+export const EXTRA_PACKAGE_RE = /^(?!.*\.apk)[a-z0-9][a-z0-9+._-]{0,63}$/
 
 export const MAX_EXTRA_PACKAGES = 64
 export const SUGGESTION_LIMIT = 8
@@ -21,6 +24,8 @@ export const PRIVILEGE_TOOL_PACKAGES: readonly string[] = [
   'util-linux-su',
   'polkit',
   'setpriv',
+  'gosu',
+  'runuser',
 ]
 
 export function isPrivilegeToolPackage(name: string): boolean {

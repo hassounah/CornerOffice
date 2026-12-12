@@ -261,8 +261,8 @@ export const useSandboxStore = create<SandboxState>((set, get) => {
 
     lookupPackage: async (name) => {
       const result = requirePayload<PackageLookupResult>(await api().lookupPackage(name))
-      // The first lookup may have just downloaded the list and created the cache.
-      if (result.status === 'found') void get().fetchPackageIndexInfo()
+      // The first lookup may have just downloaded the list and created the cache, whatever it found.
+      if (result.status !== 'unavailable' && !get().packageIndex?.fetchedAt) void get().fetchPackageIndexInfo()
       return result
     },
 

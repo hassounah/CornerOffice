@@ -353,10 +353,15 @@ export function createPackageIndexService(deps: PackageIndexServiceDeps): Packag
     } catch {
       throw new FetchFailure(signal.aborted ? 'timeout' : 'network')
     }
-    if (res.status !== 200) throw new FetchFailure('http', res.status)
-    if (!res.url.startsWith('https://')) throw new FetchFailure('network')
+    // Release the connection before rejecting a response we won't read.
+    const reject = async (failure: FetchFailure): Promise<never> => {
+      await res.body?.cancel().catch(() => undefined)
+      throw failure
+    }
+    if (res.status !== 200) await reject(new FetchFailure('http', res.status))
+    if (!res.url.startsWith('https://')) await reject(new FetchFailure('network'))
     const declared = Number(res.headers.get('content-length'))
-    if (Number.isFinite(declared) && declared > limits.maxDownloadBytes) throw new FetchFailure('too-large')
+    if (Number.isFinite(declared) && declared > limits.maxDownloadBytes) await reject(new FetchFailure('too-large'))
     if (res.body === null) throw new FetchFailure('network')
 
     const parser = createApkIndexParser()

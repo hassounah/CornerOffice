@@ -298,11 +298,21 @@ describe('extra packages: package index', () => {
     await vi.waitFor(() => expect(state().packageIndex).toEqual(INFO))
   })
 
-  it('lookupPackage does not refetch the info for suggestions or unavailable', async () => {
+  it('lookupPackage refetches the info after suggestions when no list was known yet', async () => {
     api.lookupPackage.mockResolvedValueOnce(ok({ status: 'suggestions', suggestions: [] }))
+    api.getPackageIndexInfo.mockResolvedValue(ok(INFO))
     await state().lookupPackage('rg')
+    await vi.waitFor(() => expect(state().packageIndex).toEqual(INFO))
+  })
+
+  it('lookupPackage does not refetch the info when unavailable or already known', async () => {
     api.lookupPackage.mockResolvedValueOnce(ok({ status: 'unavailable', reason: 'fetch-failed' }))
     expect(await state().lookupPackage('rg')).toEqual({ status: 'unavailable', reason: 'fetch-failed' })
+    useSandboxStore.setState({ packageIndex: INFO })
+    api.lookupPackage.mockResolvedValueOnce(ok({ status: 'found', name: 'ripgrep' }))
+    await state().lookupPackage('ripgrep')
+    api.lookupPackage.mockResolvedValueOnce(ok({ status: 'suggestions', suggestions: [] }))
+    await state().lookupPackage('rg')
     expect(api.getPackageIndexInfo).not.toHaveBeenCalled()
   })
 

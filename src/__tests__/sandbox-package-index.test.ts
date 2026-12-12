@@ -403,6 +403,13 @@ describe('fetch failures (no cache written, lookup unavailable)', () => {
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('status=503'))
   })
 
+  it('cancels the body of a rejected response', async () => {
+    const cancel = vi.fn()
+    const body = new ReadableStream({ cancel })
+    await expectFailure(async () => response(body, { status: 503 }), 'http')
+    expect(cancel).toHaveBeenCalled()
+  })
+
   it('network error', async () => {
     await expectFailure(async () => {
       throw new Error('ECONNRESET')

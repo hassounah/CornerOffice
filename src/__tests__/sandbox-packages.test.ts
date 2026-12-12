@@ -40,6 +40,10 @@ describe('EXTRA_PACKAGE_RE / constants', () => {
     expect(EXTRA_PACKAGE_RE.test('Catch2')).toBe(false)
     expect(EXTRA_PACKAGE_RE.test('-x')).toBe(false)
     expect(EXTRA_PACKAGE_RE.test('a'.repeat(65))).toBe(false)
+    // apk treats any argument containing `.apk` as a local file path.
+    expect(EXTRA_PACKAGE_RE.test('foo.apk')).toBe(false)
+    expect(EXTRA_PACKAGE_RE.test('x.apk.y')).toBe(false)
+    expect(EXTRA_PACKAGE_RE.test('py3.12-apkit')).toBe(true)
     expect(MAX_EXTRA_PACKAGES).toBe(64)
     expect(SUGGESTION_LIMIT).toBe(8)
   })
@@ -48,6 +52,8 @@ describe('EXTRA_PACKAGE_RE / constants', () => {
 describe('isPrivilegeToolPackage', () => {
   it('flags listed names only', () => {
     for (const p of PRIVILEGE_TOOL_PACKAGES) expect(isPrivilegeToolPackage(p)).toBe(true)
+    expect(isPrivilegeToolPackage('gosu')).toBe(true)
+    expect(isPrivilegeToolPackage('runuser')).toBe(true)
     expect(isPrivilegeToolPackage('ripgrep')).toBe(false)
     expect(isPrivilegeToolPackage('sudo-extra')).toBe(false)
   })
