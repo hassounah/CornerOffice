@@ -28,6 +28,9 @@ import type {
   BuildImageResult,
   SandboxSettingsView,
   BlockedEntry,
+  PackageIndexInfo,
+  PackageIndexRefreshResult,
+  PackageLookupResult,
 } from '../main/types/sandbox'
 
 interface CornerOfficeAPI {
@@ -158,6 +161,9 @@ interface CornerOfficeAPI {
     getSettings: () => Promise<IpcResponse<SandboxSettingsView>>
     updateSettings: (patch: unknown) => Promise<IpcResponse<SandboxSettingsView>>
     getBlocked: (workspaceSlug: string) => Promise<IpcResponse<BlockedEntry[]>>
+    lookupPackage: (name: string) => Promise<IpcResponse<PackageLookupResult>>
+    refreshPackageIndex: () => Promise<IpcResponse<PackageIndexRefreshResult>>
+    getPackageIndexInfo: () => Promise<IpcResponse<PackageIndexInfo>>
   }
   on: (channel: string, listener: (...args: unknown[]) => void) => () => void
   off: (channel: string) => void

@@ -24,6 +24,9 @@ const api = {
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
   getBlocked: vi.fn(),
+  lookupPackage: vi.fn(),
+  refreshPackageIndex: vi.fn(),
+  getPackageIndexInfo: vi.fn(),
 }
 const listeners = new Map<string, (payload: unknown) => void>()
 const unsubscribe = vi.fn()
@@ -71,7 +74,8 @@ beforeEach(() => {
     blocked: {},
     settings: null,
     dismissedExit: {},
-    build: { running: false, lines: [], phase: 'idle', requestedFor: null },
+    build: { running: false, lines: [], phase: 'idle', requestedFor: null, failedPackages: [] },
+    packageIndex: null,
   })
 })
 
@@ -228,6 +232,126 @@ describe('buildImage', () => {
     api.buildImage.mockResolvedValue(notReady)
     await expect(state().buildImage(false)).rejects.toThrow()
     expect(state().build).toMatchObject({ running: false, phase: 'failed' })
+  })
+})
+
+describe('extra packages: failedPackages', () => {
+  it('takes validated failedPackages from the failed push and resets them when a build starts', async () => {
+    state().initListeners()
+    push('sandbox:buildProgress', { line: 'apk could not install: nosuchpkg', phase: 'failed', failedPackages: ['nosuchpkg'] })
+    expect(state().build.failedPackages).toEqual(['nosuchpkg'])
+
+    api.buildImage.mockResolvedValue(ok({ ok: true }))
+    await state().buildImage(false)
+    expect(state().build.failedPackages).toEqual([])
+  })
+
+  it.each([
+    ['non-strings', ['ok', 1]],
+    ['an invalid name', ['ok', 'Bad Name']],
+    ['not an array', 'nosuchpkg'],
+    ['more than 64 entries', Array.from({ length: 65 }, (_, i) => `p${i}`)],
+  ])('drops failedPackages that are %s', (_label, bad) => {
+    state().initListeners()
+    push('sandbox:buildProgress', { line: 'x', phase: 'failed', failedPackages: bad })
+    expect(state().build.failedPackages).toEqual([])
+  })
+
+  it('a push without failedPackages clears them', () => {
+    state().initListeners()
+    push('sandbox:buildProgress', { line: 'x', phase: 'failed', failedPackages: ['a'] })
+    push('sandbox:buildProgress', { line: 'y', phase: 'running' })
+    expect(state().build.failedPackages).toEqual([])
+  })
+
+  it('takes failedPackages from the buildImage result when the push was lost, and validates them', async () => {
+    api.buildImage.mockResolvedValueOnce(ok({ ok: false, cancelled: false, detail: null, failedPackages: ['nosuchpkg'] }))
+    await state().buildImage(false)
+    expect(state().build).toMatchObject({ phase: 'failed', failedPackages: ['nosuchpkg'] })
+
+    api.buildImage.mockResolvedValueOnce(ok({ ok: false, cancelled: false, detail: null, failedPackages: ['Bad Name'] }))
+    await state().buildImage(false)
+    expect(state().build.failedPackages).toEqual([])
+  })
+})
+
+describe('extra packages: package index', () => {
+  const INFO = { fetchedAt: '2026-12-11T13:00:00.000Z', packageCount: 14652 }
+
+  it('fetchPackageIndexInfo stores the info and keeps the last one on error or rejection', async () => {
+    api.getPackageIndexInfo.mockResolvedValueOnce(ok(INFO))
+    await state().fetchPackageIndexInfo()
+    expect(state().packageIndex).toEqual(INFO)
+
+    api.getPackageIndexInfo.mockResolvedValueOnce({ data: null, error: { code: 'X', message: 'x' } })
+    await state().fetchPackageIndexInfo()
+    api.getPackageIndexInfo.mockRejectedValueOnce(new Error('gone'))
+    await state().fetchPackageIndexInfo()
+    expect(state().packageIndex).toEqual(INFO)
+  })
+
+  it('lookupPackage returns the result and refetches the info after a found name', async () => {
+    api.lookupPackage.mockResolvedValueOnce(ok({ status: 'found', name: 'ripgrep' }))
+    api.getPackageIndexInfo.mockResolvedValue(ok(INFO))
+    expect(await state().lookupPackage('ripgrep')).toEqual({ status: 'found', name: 'ripgrep' })
+    expect(api.lookupPackage).toHaveBeenCalledWith('ripgrep')
+    await vi.waitFor(() => expect(state().packageIndex).toEqual(INFO))
+  })
+
+  it('lookupPackage refetches the info after suggestions when no list was known yet', async () => {
+    api.lookupPackage.mockResolvedValueOnce(ok({ status: 'suggestions', suggestions: [] }))
+    api.getPackageIndexInfo.mockResolvedValue(ok(INFO))
+    await state().lookupPackage('rg')
+    await vi.waitFor(() => expect(state().packageIndex).toEqual(INFO))
+  })
+
+  it('lookupPackage does not refetch the info when unavailable or already known', async () => {
+    api.lookupPackage.mockResolvedValueOnce(ok({ status: 'unavailable', reason: 'fetch-failed' }))
+    expect(await state().lookupPackage('rg')).toEqual({ status: 'unavailable', reason: 'fetch-failed' })
+    useSandboxStore.setState({ packageIndex: INFO })
+    api.lookupPackage.mockResolvedValueOnce(ok({ status: 'found', name: 'ripgrep' }))
+    await state().lookupPackage('ripgrep')
+    api.lookupPackage.mockResolvedValueOnce(ok({ status: 'suggestions', suggestions: [] }))
+    await state().lookupPackage('rg')
+    expect(api.getPackageIndexInfo).not.toHaveBeenCalled()
+  })
+
+  it('lookupPackage throws when main is not ready', async () => {
+    api.lookupPackage.mockResolvedValueOnce(notReady)
+    await expect(state().lookupPackage('rg')).rejects.toThrow()
+  })
+
+  it('refreshPackageIndex stores the info on success only', async () => {
+    api.refreshPackageIndex.mockResolvedValueOnce(ok({ ok: true, ...INFO }))
+    expect(await state().refreshPackageIndex()).toEqual({ ok: true, ...INFO })
+    expect(state().packageIndex).toEqual(INFO)
+
+    api.refreshPackageIndex.mockResolvedValueOnce(ok({ ok: false, reason: 'fetch-failed' }))
+    expect(await state().refreshPackageIndex()).toEqual({ ok: false, reason: 'fetch-failed' })
+    expect(state().packageIndex).toEqual(INFO)
+
+    api.refreshPackageIndex.mockResolvedValueOnce(notReady)
+    await expect(state().refreshPackageIndex()).rejects.toThrow()
+  })
+})
+
+describe('updateSettings refetches the environment', () => {
+  const view = { toolchains: { node: true, go: true, buildBase: true }, defaultAllowlist: [], globalAllowlist: [], workspaceAllowlists: {}, extraPackages: ['xvfb'] }
+
+  it.each([
+    ['toolchains', { toolchains: { node: true, go: true, buildBase: true } }],
+    ['extraPackages', { extraPackages: ['xvfb'] }],
+  ])('after a %s save, without re-probing Docker', async (_label, patch) => {
+    api.updateSettings.mockResolvedValue(ok(view))
+    await state().updateSettings(patch)
+    expect(api.getEnvironment).toHaveBeenCalledWith(false)
+  })
+
+  it('does not refetch for an allowlist-only or non-object patch', async () => {
+    api.updateSettings.mockResolvedValue(ok(view))
+    await state().updateSettings({ globalAllowlist: ['x.dev'] })
+    await state().updateSettings(null)
+    expect(api.getEnvironment).not.toHaveBeenCalled()
   })
 })
 

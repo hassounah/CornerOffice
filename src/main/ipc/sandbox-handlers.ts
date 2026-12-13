@@ -12,6 +12,7 @@ import type {
   SandboxBuildImageInput,
   SandboxUpdateSettingsInput,
   SandboxGetBlockedInput,
+  SandboxLookupPackageInput,
 } from './schemas'
 import {
   SandboxGetEnvironmentSchema,
@@ -27,12 +28,16 @@ import {
   SandboxGetSettingsSchema,
   SandboxUpdateSettingsSchema,
   SandboxGetBlockedSchema,
+  SandboxLookupPackageSchema,
+  SandboxRefreshPackageIndexSchema,
+  SandboxGetPackageIndexInfoSchema,
 } from './schemas'
 import { SANDBOX_CHANNELS } from './channels'
 import { wrapCodeHandler } from './wrap-code-handler'
 import type { IsAppOrigin } from './app-origin'
 import type { SandboxManagerService } from '../services/sandbox-manager'
 import type { SandboxImageService } from '../services/sandbox-image'
+import type { PackageIndexService } from '../services/sandbox-package-index'
 import type { SessionStart } from '../services/session-defaults'
 import { DEFAULT_ALLOWLIST } from '../services/sandbox-allowlist'
 import { AGENT_DESCRIPTORS } from '../agents/descriptors'
@@ -45,6 +50,9 @@ import type {
   DeletePreview,
   DeleteResult,
   HandOffResult,
+  PackageIndexInfo,
+  PackageIndexRefreshResult,
+  PackageLookupResult,
   RecreateResult,
   SandboxChangedPush,
   SandboxEnvironment,
@@ -76,6 +84,7 @@ export interface BuildSandboxHandlersDeps {
   isAppOrigin: IsAppOrigin
   image: Pick<SandboxImageService, 'build' | 'cancel'>
   config: SandboxConfigStore
+  packageIndex: Pick<PackageIndexService, 'lookup' | 'refresh' | 'info'>
   /** Slugs of the workspaces the app currently knows (read fresh on each call). */
   workspaceSlugs: () => readonly string[]
   /** Remembers which workspace asked for the build that is about to run (null when unknown). */
@@ -109,6 +118,7 @@ function settingsView(cfg: SandboxConfig): SandboxSettingsView {
     defaultAllowlist: DEFAULT_ALLOWLIST,
     globalAllowlist: [...cfg.globalAllowlist],
     workspaceAllowlists: Object.fromEntries(Object.entries(cfg.workspaces).map(([slug, ws]) => [slug, [...ws.allowlist]])),
+    extraPackages: [...(cfg.extraPackages ?? [])],
   }
 }
 
@@ -118,7 +128,7 @@ function unknownWorkspaceError(): Error {
 }
 
 export function buildSandboxHandlers(manager: SandboxManagerService, deps: BuildSandboxHandlersDeps): Record<string, HandlerFn> {
-  const { getMainWindow, isAppOrigin, image, config, workspaceSlugs, noteBuildRequester, recordSessionStart } = deps
+  const { getMainWindow, isAppOrigin, image, config, packageIndex, workspaceSlugs, noteBuildRequester, recordSessionStart } = deps
   const wrapDeps = { getMainWindow, isAppOrigin }
 
   async function applySettings(patch: SandboxUpdateSettingsInput): Promise<SandboxSettingsView> {
@@ -130,6 +140,7 @@ export function buildSandboxHandlers(manager: SandboxManagerService, deps: Build
         ...current,
         toolchains: patch.toolchains ?? current.toolchains,
         globalAllowlist: patch.globalAllowlist ?? current.globalAllowlist,
+        extraPackages: patch.extraPackages ? [...new Set(patch.extraPackages)].sort() : current.extraPackages,
         workspaces: { ...current.workspaces },
       }
       if (patch.workspaceAllowlist) {
@@ -148,7 +159,9 @@ export function buildSandboxHandlers(manager: SandboxManagerService, deps: Build
 
   function toBuildResult(result: Awaited<ReturnType<SandboxImageService['build']>>): BuildImageResult {
     // Drop imageId and the container names: the renderer only needs the outcome.
-    return result.ok ? { ok: true } : { ok: false, cancelled: result.cancelled, detail: result.detail }
+    return result.ok
+      ? { ok: true }
+      : { ok: false, cancelled: result.cancelled, detail: result.detail, failedPackages: result.failedPackages }
   }
 
   return {
@@ -244,6 +257,21 @@ export function buildSandboxHandlers(manager: SandboxManagerService, deps: Build
       SandboxGetBlockedSchema,
       wrapDeps,
     ),
+    [SANDBOX_CHANNELS.LOOKUP_PACKAGE]: wrapCodeHandler<SandboxLookupPackageInput, PackageLookupResult>(
+      (input) => packageIndex.lookup(input.name),
+      SandboxLookupPackageSchema,
+      wrapDeps,
+    ),
+    [SANDBOX_CHANNELS.REFRESH_PACKAGE_INDEX]: wrapCodeHandler<Record<string, never>, PackageIndexRefreshResult>(
+      () => packageIndex.refresh(),
+      SandboxRefreshPackageIndexSchema,
+      wrapDeps,
+    ),
+    [SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO]: wrapCodeHandler<Record<string, never>, PackageIndexInfo>(
+      () => packageIndex.info(),
+      SandboxGetPackageIndexInfoSchema,
+      wrapDeps,
+    ),
   }
 }
 
@@ -321,6 +349,7 @@ export function buildOffSandboxHandlers(deps: Pick<BuildSandboxHandlersDeps, 'ge
         defaultAllowlist: DEFAULT_ALLOWLIST,
         globalAllowlist: [],
         workspaceAllowlists: {},
+        extraPackages: [],
       }),
       SandboxGetSettingsSchema,
       wrapDeps,
@@ -329,6 +358,13 @@ export function buildOffSandboxHandlers(deps: Pick<BuildSandboxHandlersDeps, 'ge
     [SANDBOX_CHANNELS.GET_BLOCKED]: wrapCodeHandler<SandboxGetBlockedInput, BlockedEntry[]>(
       async () => [],
       SandboxGetBlockedSchema,
+      wrapDeps,
+    ),
+    [SANDBOX_CHANNELS.LOOKUP_PACKAGE]: rejecting<SandboxLookupPackageInput>(SandboxLookupPackageSchema),
+    [SANDBOX_CHANNELS.REFRESH_PACKAGE_INDEX]: rejecting<Record<string, never>>(SandboxRefreshPackageIndexSchema),
+    [SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO]: wrapCodeHandler<Record<string, never>, PackageIndexInfo>(
+      async () => ({ fetchedAt: null, packageCount: null }),
+      SandboxGetPackageIndexInfoSchema,
       wrapDeps,
     ),
   }

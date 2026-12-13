@@ -107,6 +107,11 @@ function makeRig(opts: { fail?: boolean; save?: (next: SandboxConfig) => Promise
         return next
       },
     },
+    packageIndex: {
+      lookup: vi.fn(async (name: string) => ({ status: 'found' as const, name })),
+      refresh: vi.fn(async () => ({ ok: true as const, fetchedAt: '2026-12-11T00:00:00.000Z', packageCount: 3 })),
+      info: vi.fn(async () => ({ fetchedAt: null, packageCount: null })),
+    },
     workspaceSlugs: () => [SLUG, 'other'],
     noteBuildRequester: vi.fn(),
     recordSessionStart: vi.fn(),
@@ -131,6 +136,9 @@ describe('buildSandboxHandlers', () => {
       SANDBOX_CHANNELS.GET_SETTINGS,
       SANDBOX_CHANNELS.UPDATE_SETTINGS,
       SANDBOX_CHANNELS.GET_BLOCKED,
+      SANDBOX_CHANNELS.LOOKUP_PACKAGE,
+      SANDBOX_CHANNELS.REFRESH_PACKAGE_INDEX,
+      SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO,
     ]
     const pushChannels: string[] = [SANDBOX_CHANNELS.CHANGED, SANDBOX_CHANNELS.BUILD_PROGRESS, SANDBOX_CHANNELS.BLOCKED]
     expect(Object.keys(handlers).sort()).toEqual([...requestChannels].sort())
@@ -226,6 +234,23 @@ describe('buildSandboxHandlers', () => {
     expect(res).toEqual({ data: { ok: false, code: 'IMAGE_MISSING', detail: null }, error: null })
   })
 
+  describe('package index channels', () => {
+    it('delegate to the package index service', async () => {
+      const { handlers, deps } = makeRig()
+      expect((await handlers[SANDBOX_CHANNELS.LOOKUP_PACKAGE](makeEvent(), { name: 'ripgrep' })).data).toEqual({ status: 'found', name: 'ripgrep' })
+      expect(deps.packageIndex.lookup).toHaveBeenCalledWith('ripgrep')
+      expect((await handlers[SANDBOX_CHANNELS.REFRESH_PACKAGE_INDEX](makeEvent(), {})).data).toMatchObject({ ok: true, packageCount: 3 })
+      expect((await handlers[SANDBOX_CHANNELS.GET_PACKAGE_INDEX_INFO](makeEvent(), {})).data).toEqual({ fetchedAt: null, packageCount: null })
+    })
+
+    it('rejects an invalid name before reaching the service', async () => {
+      const { handlers, deps } = makeRig()
+      const res = await handlers[SANDBOX_CHANNELS.LOOKUP_PACKAGE](makeEvent(), { name: 'Bad Name' })
+      expect(res.error).not.toBeNull()
+      expect(deps.packageIndex.lookup).not.toHaveBeenCalled()
+    })
+  })
+
   describe('buildImage and cancelBuild', () => {
     it('reduces the build result to the outcome only', async () => {
       const { handlers, deps } = makeRig()
@@ -246,9 +271,16 @@ describe('buildSandboxHandlers', () => {
 
     it('passes a failed or cancelled build through with its fixed detail', async () => {
       const { handlers, deps } = makeRig()
-      vi.mocked(deps.image.build).mockResolvedValueOnce({ ok: false, cancelled: true, detail: null })
+      vi.mocked(deps.image.build).mockResolvedValueOnce({ ok: false, cancelled: true, detail: null, failedPackages: [] })
       const res = await handlers[SANDBOX_CHANNELS.BUILD_IMAGE](makeEvent(), { rebuild: false })
-      expect(res.data).toEqual({ ok: false, cancelled: true, detail: null })
+      expect(res.data).toEqual({ ok: false, cancelled: true, detail: null, failedPackages: [] })
+    })
+
+    it('passes the named failed packages through', async () => {
+      const { handlers, deps } = makeRig()
+      vi.mocked(deps.image.build).mockResolvedValueOnce({ ok: false, cancelled: false, detail: 'x', failedPackages: ['nosuchpkg'] })
+      const res = await handlers[SANDBOX_CHANNELS.BUILD_IMAGE](makeEvent(), { rebuild: false })
+      expect(res.data).toEqual({ ok: false, cancelled: false, detail: 'x', failedPackages: ['nosuchpkg'] })
     })
 
     it('cancelBuild calls the image service and returns null', async () => {
@@ -268,6 +300,7 @@ describe('buildSandboxHandlers', () => {
         defaultAllowlist: DEFAULT_ALLOWLIST,
         globalAllowlist: ['example.org'],
         workspaceAllowlists: { other: ['a.dev'] },
+        extraPackages: ['xvfb'],
       })
     })
   })
@@ -291,6 +324,22 @@ describe('buildSandboxHandlers', () => {
       await handlers[SANDBOX_CHANNELS.UPDATE_SETTINGS](makeEvent(), patch)
       expect(saved[0].extraPackages).toEqual(['xvfb'])
       expect(saved[0].eventsSplitAt).toBe('2026-01-01T00:00:00.000Z')
+    })
+
+    it('an extraPackages-only patch dedupes and sorts, leaves toolchains and allowlists, and notifies nobody', async () => {
+      const { handlers, saved, manager } = makeRig()
+      const res = await handlers[SANDBOX_CHANNELS.UPDATE_SETTINGS](makeEvent(), { extraPackages: ['xvfb', 'glib', 'xvfb'] })
+      expect(saved[0].extraPackages).toEqual(['glib', 'xvfb'])
+      expect(saved[0].toolchains).toEqual(baseConfig().toolchains)
+      expect(saved[0].globalAllowlist).toEqual(baseConfig().globalAllowlist)
+      expect(res.data).toMatchObject({ extraPackages: ['glib', 'xvfb'] })
+      expect(manager.onSettingsChanged).not.toHaveBeenCalled()
+    })
+
+    it('an empty extraPackages patch clears the list', async () => {
+      const { handlers, saved } = makeRig()
+      await handlers[SANDBOX_CHANNELS.UPDATE_SETTINGS](makeEvent(), { extraPackages: [] })
+      expect(saved[0].extraPackages).toEqual([])
     })
 
     it('a global allowlist change notifies every known workspace', async () => {
@@ -377,6 +426,11 @@ describe('sandbox:startSession with a real manager', () => {
       ...makeWrapDeps(),
       image: h.image.service,
       config: { get: () => h.sandboxConfig, update: async (mutator) => mutator(h.sandboxConfig) },
+      packageIndex: {
+        lookup: async (name) => ({ status: 'found', name }),
+        refresh: async () => ({ ok: false, reason: 'fetch-failed' }),
+        info: async () => ({ fetchedAt: null, packageCount: null }),
+      },
       workspaceSlugs: () => [SLUG],
       noteBuildRequester: () => {},
       recordSessionStart: () => {},

@@ -1428,7 +1428,7 @@ describe('WorkspaceDetail — sandbox sessions', () => {
 
   it('"Show log" in the chooser lands on the Sandbox settings tab for this workspace', async () => {
     useSandboxStore.setState({
-      build: { running: true, lines: ['step 1'], phase: 'running', requestedFor: { slug: 'test-ws', permissionMode: 'skip', networkMode: 'allowlist' } },
+      build: { running: true, lines: ['step 1'], phase: 'running', requestedFor: { slug: 'test-ws', permissionMode: 'skip', networkMode: 'allowlist' }, failedPackages: [] },
     })
     await act(async () => {
       render(<WorkspaceDetail />)
@@ -1439,7 +1439,7 @@ describe('WorkspaceDetail — sandbox sessions', () => {
 
     expect(useSandboxStore.getState().settingsRequest).toBe('test-ws')
     expect(mockNavigate).toHaveBeenCalledWith('/settings')
-    useSandboxStore.setState({ build: { running: false, lines: [], phase: 'idle', requestedFor: null }, settingsRequest: null })
+    useSandboxStore.setState({ build: { running: false, lines: [], phase: 'idle', requestedFor: null, failedPackages: [] }, settingsRequest: null })
   })
 
   it('keeps the page free of nested interactive elements with the sandbox controls shown', async () => {

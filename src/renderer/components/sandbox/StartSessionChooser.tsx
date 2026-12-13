@@ -23,7 +23,7 @@ import {
   BUILD_CONFIRM_COPY,
   IMAGE_READY_COPY,
   IMAGE_BUILDING_REASON,
-  BUILD_FAILED_COPY,
+  buildFailedCopy,
   UNRESTRICTED_WARNING,
   CHECKING_COPY,
   forSkin,
@@ -825,7 +825,7 @@ function StartSessionChooserInner({
 
       {(buildFailed || buildError) && (
         <p role="alert" className="text-xs">
-          {BUILD_FAILED_COPY}
+          {buildFailedCopy(build.failedPackages)}
         </p>
       )}
 

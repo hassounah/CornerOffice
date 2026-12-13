@@ -14,7 +14,11 @@ import type {
   DeleteResult,
   RecreateResult,
   BuildImageResult,
+  PackageIndexInfo,
+  PackageIndexRefreshResult,
+  PackageLookupResult,
 } from '@main/types/sandbox'
+import { EXTRA_PACKAGE_RE, MAX_EXTRA_PACKAGES } from '../utils/extra-packages'
 
 // ---------------------------------------------------------------------------
 // sandbox-store.ts — renderer state for sandbox sessions (TRD §3.15.2, §9.2):
@@ -42,6 +46,8 @@ export interface SandboxBuildState {
   phase: BuildPhase
   /** The session the user was starting when the build began; Start is never pressed for them (UX-C). */
   requestedFor: BuildRequest | null
+  /** Configured extra packages apk could not install in the last failed build. */
+  failedPackages: string[]
 }
 
 export interface SandboxState {
@@ -53,6 +59,8 @@ export interface SandboxState {
   /** The last settings fetch failed (main unreachable or not ready); cleared by the next success. */
   settingsError: boolean
   build: SandboxBuildState
+  /** Age and size of the cached Wolfi package list; null until fetched (or when the fetch failed). */
+  packageIndex: PackageIndexInfo | null
   /** A notification click asked to open the Start Session chooser for this workspace; the workspace view consumes it. */
   chooserRequest: string | null
   /** A notification click asked to open Sandbox settings with this workspace selected; the settings view consumes it. */
@@ -65,6 +73,11 @@ export interface SandboxState {
   fetchSummaries: () => Promise<void>
   fetchBlocked: (slug: string) => Promise<void>
   fetchSettings: () => Promise<void>
+  fetchPackageIndexInfo: () => Promise<void>
+  /** Looks a package name up in the Wolfi index. Throws only when main is unreachable or not ready. */
+  lookupPackage: (name: string) => Promise<PackageLookupResult>
+  /** Re-downloads the package list; stores `packageIndex` on success. Throws only when main is unreachable. */
+  refreshPackageIndex: () => Promise<PackageIndexRefreshResult>
 
   // Mutations return the typed result the user-facing flow needs, and throw only when main is unreachable or not ready.
   startSession: (
@@ -128,7 +141,13 @@ function api(): Window['cornerOffice']['sandbox'] {
   return window.cornerOffice.sandbox
 }
 
-const EMPTY_BUILD: SandboxBuildState = { running: false, lines: [], phase: 'idle', requestedFor: null }
+const EMPTY_BUILD: SandboxBuildState = { running: false, lines: [], phase: 'idle', requestedFor: null, failedPackages: [] }
+
+/** Only valid package names (at most 64) reach the UI; anything else becomes `[]`. */
+function validFailedPackages(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_EXTRA_PACKAGES) return []
+  return value.every((p) => typeof p === 'string' && EXTRA_PACKAGE_RE.test(p)) ? (value as string[]) : []
+}
 
 const BUILD_PHASES: readonly string[] = ['running', 'done', 'failed', 'cancelled']
 
@@ -167,6 +186,7 @@ export const useSandboxStore = create<SandboxState>((set, get) => {
     settings: null,
     settingsError: false,
     build: EMPTY_BUILD,
+    packageIndex: null,
     dismissedExit: {},
     chooserRequest: null,
     settingsRequest: null,
@@ -230,6 +250,28 @@ export const useSandboxStore = create<SandboxState>((set, get) => {
       }
     },
 
+    fetchPackageIndexInfo: async () => {
+      try {
+        const packageIndex = payloadOf<PackageIndexInfo>(await api().getPackageIndexInfo())
+        if (packageIndex) set({ packageIndex })
+      } catch {
+        // Keep the last known info.
+      }
+    },
+
+    lookupPackage: async (name) => {
+      const result = requirePayload<PackageLookupResult>(await api().lookupPackage(name))
+      // The first lookup may have just downloaded the list and created the cache, whatever it found.
+      if (result.status !== 'unavailable' && !get().packageIndex?.fetchedAt) void get().fetchPackageIndexInfo()
+      return result
+    },
+
+    refreshPackageIndex: async () => {
+      const result = requirePayload<PackageIndexRefreshResult>(await api().refreshPackageIndex())
+      if (result.ok) set({ packageIndex: { fetchedAt: result.fetchedAt, packageCount: result.packageCount } })
+      return result
+    },
+
     startSession: (slug, cols, rows, permissionMode, networkMode, opts) =>
       refetchAfter(
         slug,
@@ -254,11 +296,19 @@ export const useSandboxStore = create<SandboxState>((set, get) => {
       ),
 
     buildImage: async (rebuild, requestedFor = null) => {
-      set({ build: { running: true, lines: [], phase: 'running', requestedFor } })
+      set({ build: { running: true, lines: [], phase: 'running', requestedFor, failedPackages: [] } })
       try {
         const result = requirePayload<BuildImageResult>(await (requestedFor ? api().buildImage(rebuild, requestedFor.slug) : api().buildImage(rebuild)))
         // The progress pushes normally set the final phase first; this covers a lost push.
-        set((s) => ({ build: { ...s.build, running: false, phase: s.build.phase === 'running' ? (result.ok ? 'done' : result.cancelled ? 'cancelled' : 'failed') : s.build.phase } }))
+        // The result also carries failedPackages, in case the failed push was lost.
+        set((s) => ({
+          build: {
+            ...s.build,
+            running: false,
+            phase: s.build.phase === 'running' ? (result.ok ? 'done' : result.cancelled ? 'cancelled' : 'failed') : s.build.phase,
+            failedPackages: result.ok ? [] : validFailedPackages(result.failedPackages),
+          },
+        }))
         void get().fetchEnvironment(true)
         return result
       } catch (err) {
@@ -278,6 +328,8 @@ export const useSandboxStore = create<SandboxState>((set, get) => {
     updateSettings: async (patch) => {
       const settings = requirePayload<SandboxSettingsView>(await api().updateSettings(patch))
       set({ settings })
+      // Toolchains and extra packages are baked into the image: refresh its state so it shows "out of date" now (D7).
+      if (isRecord(patch) && ('toolchains' in patch || 'extraPackages' in patch)) void get().fetchEnvironment(false)
     },
 
     initListeners: () => {
@@ -305,6 +357,7 @@ export const useSandboxStore = create<SandboxState>((set, get) => {
           if (!isRecord(payload) || typeof payload.line !== 'string' || typeof payload.phase !== 'string') return
           if (!BUILD_PHASES.includes(payload.phase)) return
           const { line, phase } = payload as unknown as BuildProgressPush
+          const failedPackages = validFailedPackages(payload.failedPackages)
           set((s) => {
             const lines = line ? [...s.build.lines, line] : s.build.lines
             return {
@@ -313,6 +366,7 @@ export const useSandboxStore = create<SandboxState>((set, get) => {
                 lines: lines.length > MAX_BUILD_LINES ? lines.slice(lines.length - MAX_BUILD_LINES) : lines,
                 phase,
                 running: phase === 'running',
+                failedPackages,
               },
             }
           })

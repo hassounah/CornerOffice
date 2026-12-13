@@ -26,13 +26,16 @@ const api = {
   previewDelete: vi.fn(),
   recreate: vi.fn(),
   delete: vi.fn(),
+  lookupPackage: vi.fn(),
+  refreshPackageIndex: vi.fn(),
+  getPackageIndexInfo: vi.fn(),
 }
 Object.defineProperty(window, 'cornerOffice', { value: { sandbox: api, on: vi.fn(() => vi.fn()) }, writable: true, configurable: true })
 
 const ok = <T,>(data: T) => ({ data, error: null })
 
 const ENV_READY: SandboxEnvironment = { docker: 'ok', dockerVersion: '28.0.1', image: { state: 'ready', builtAt: '2026-01-02T03:04:05Z', sizeBytes: 1.3 * 1024 ** 3 } }
-const SETTINGS: SandboxSettingsView = { toolchains: { node: true, go: false, buildBase: true }, defaultAllowlist: [], globalAllowlist: [], workspaceAllowlists: {} }
+const SETTINGS: SandboxSettingsView = { toolchains: { node: true, go: false, buildBase: true }, defaultAllowlist: [], globalAllowlist: [], workspaceAllowlists: {}, extraPackages: [] }
 
 function status(slug: string, recreatePending: boolean): SandboxStatus {
   return {
@@ -58,7 +61,7 @@ function setStore(partial: Partial<ReturnType<typeof useSandboxStore.getState>> 
     settings: SETTINGS,
     status: {},
     summaries: {},
-    build: { running: false, lines: [], phase: 'idle', requestedFor: null },
+    build: { running: false, lines: [], phase: 'idle', requestedFor: null, failedPackages: [] },
     ...partial,
   })
 }
@@ -160,7 +163,7 @@ describe('Image section', () => {
     api.getEnvironment.mockResolvedValue(ok(stale))
     setStore({ environment: stale })
     const { unmount } = render(<SandboxSettingsPanel />)
-    expect(screen.getByRole('status')).toHaveTextContent('The image is out of date. Rebuild to apply.')
+    expect(within(screen.getByRole('region', { name: 'Image' })).getByRole('status')).toHaveTextContent('The image is out of date. Rebuild to apply.')
     unmount()
 
     setStore()
@@ -210,8 +213,15 @@ describe('Image section', () => {
     expect(screen.getByText('Build failed')).toBeInTheDocument()
   })
 
+  it('a failed build that names packages shows which ones in the status line', () => {
+    setStore({ build: { running: false, lines: [], phase: 'failed', requestedFor: null, failedPackages: ['nosuchpkg'] } })
+    render(<SandboxSettingsPanel />)
+    expect(screen.getByText(/apk could not install nosuchpkg/)).toBeInTheDocument()
+    expect(screen.queryByText('Build failed')).toBeNull()
+  })
+
   it('while a build runs: Build is aria-disabled with a reason, and Cancel build calls cancelBuild', async () => {
-    setStore({ build: { running: true, lines: [], phase: 'running', requestedFor: null } })
+    setStore({ build: { running: true, lines: [], phase: 'running', requestedFor: null, failedPackages: [] } })
     render(<SandboxSettingsPanel />)
 
     const buildButton = screen.getByRole('button', { name: 'Rebuild image' })
@@ -237,17 +247,17 @@ describe('Image section', () => {
     ['failed', 'Build failed'],
     ['cancelled', 'Cancelled'],
   ] as const)('shows the %s status in ONE polite status line', (phase, copy) => {
-    setStore({ build: { running: phase === 'running', lines: ['step 1'], phase, requestedFor: null } })
+    setStore({ build: { running: phase === 'running', lines: ['step 1'], phase, requestedFor: null, failedPackages: [] } })
     render(<SandboxSettingsPanel />)
 
-    const live = document.querySelectorAll('[aria-live]')
+    const live = screen.getByRole('region', { name: 'Image' }).querySelectorAll('[aria-live]')
     expect(live).toHaveLength(1)
     expect(live[0]).toHaveAttribute('aria-live', 'polite')
     expect(live[0]).toHaveTextContent(copy)
   })
 
   it('log lines have no aria-live and the log is not a role=log (UX-M2)', () => {
-    setStore({ build: { running: true, lines: ['step 1', 'step 2'], phase: 'running', requestedFor: null } })
+    setStore({ build: { running: true, lines: ['step 1', 'step 2'], phase: 'running', requestedFor: null, failedPackages: [] } })
     render(<SandboxSettingsPanel />)
 
     const log = screen.getByLabelText('Build log')
@@ -260,7 +270,7 @@ describe('Image section', () => {
   })
 
   it.each(['office', 'realm'] as const)('every button has a visible focus style (%s)', (skin) => {
-    setStore({ build: { running: false, lines: ['a'], phase: 'done', requestedFor: null } })
+    setStore({ build: { running: false, lines: ['a'], phase: 'done', requestedFor: null, failedPackages: [] } })
     render(<SandboxSettingsPanel skin={skin} />)
     const buttons = screen.getAllByRole('button')
     expect(buttons.length).toBeGreaterThan(0)
@@ -268,7 +278,7 @@ describe('Image section', () => {
   })
 
   it('Jump to latest scrolls the log to the end', async () => {
-    setStore({ build: { running: false, lines: ['a', 'b', 'c'], phase: 'done', requestedFor: null } })
+    setStore({ build: { running: false, lines: ['a', 'b', 'c'], phase: 'done', requestedFor: null, failedPackages: [] } })
     render(<SandboxSettingsPanel />)
     const log = screen.getByLabelText('Build log')
     Object.defineProperty(log, 'scrollHeight', { value: 500, configurable: true })
@@ -358,6 +368,90 @@ describe('Toolchains section', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the toolchain settings.')
   })
 
+  describe('extra packages', () => {
+    async function addPackage(name: string): Promise<void> {
+      api.lookupPackage.mockResolvedValue(ok({ status: 'found', name }))
+      const input = screen.getByRole('textbox', { name: 'Add a system package' })
+      await userEvent.clear(input)
+      await userEvent.type(input, `${name}{Enter}`)
+    }
+
+    it('fetches the package index info on mount and lists the saved packages', async () => {
+      api.getPackageIndexInfo.mockResolvedValue(ok({ fetchedAt: '2026-12-01T00:00:00.000Z', packageCount: 10 }))
+      api.getSettings.mockResolvedValue(ok({ ...SETTINGS, extraPackages: ['xvfb'] }))
+      setStore({ settings: { ...SETTINGS, extraPackages: ['xvfb'] } })
+      render(<SandboxSettingsPanel />)
+
+      expect(screen.getByRole('heading', { name: 'Extra packages' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Remove xvfb' })).toBeInTheDocument()
+      await vi.waitFor(() => expect(api.getPackageIndexInfo).toHaveBeenCalled())
+    })
+
+    it('saves an added package through updateSettings with the current list', async () => {
+      api.updateSettings.mockResolvedValue(ok({ ...SETTINGS, extraPackages: ['xvfb'] }))
+      render(<SandboxSettingsPanel />)
+
+      await addPackage('xvfb')
+
+      await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ extraPackages: ['xvfb'] }))
+      await vi.waitFor(() => expect(useSandboxStore.getState().settings?.extraPackages).toEqual(['xvfb']))
+    })
+
+    it('saves a removal', async () => {
+      api.getSettings.mockResolvedValue(ok({ ...SETTINGS, extraPackages: ['glib', 'xvfb'] }))
+      setStore({ settings: { ...SETTINGS, extraPackages: ['glib', 'xvfb'] } })
+      api.updateSettings.mockResolvedValue(ok({ ...SETTINGS, extraPackages: ['glib'] }))
+      render(<SandboxSettingsPanel />)
+
+      await userEvent.click(screen.getByRole('button', { name: 'Remove xvfb' }))
+
+      await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ extraPackages: ['glib'] }))
+    })
+
+    it('serializes writes: two quick adds both persist', async () => {
+      let release: () => void = () => {}
+      const firstDone = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      api.updateSettings
+        .mockImplementationOnce(async () => {
+          await firstDone
+          return ok({ ...SETTINGS, extraPackages: ['glib'] })
+        })
+        .mockImplementationOnce(async () => ok({ ...SETTINGS, extraPackages: ['glib', 'xvfb'] }))
+      render(<SandboxSettingsPanel />)
+
+      await addPackage('glib')
+      await addPackage('xvfb')
+      await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(1))
+      release()
+
+      await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(2))
+      expect(api.updateSettings).toHaveBeenLastCalledWith({ extraPackages: ['glib', 'xvfb'] })
+    })
+
+    it('names the package and keeps the draft when saving fails', async () => {
+      api.updateSettings.mockResolvedValue({ data: null, error: { code: 'INTERNAL_ERROR', message: 'x' } })
+      render(<SandboxSettingsPanel />)
+
+      await addPackage('xvfb')
+
+      expect(await screen.findByText("Couldn't save the change to xvfb. Try again.")).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Add a system package' })).toHaveValue('xvfb')
+    })
+
+    it('explains the editor through DisabledReason until settings have loaded, without posing as a textbox', () => {
+      api.getSettings.mockResolvedValue(ok(null))
+      setStore({ settings: null })
+      render(<SandboxSettingsPanel />)
+
+      expect(screen.queryByRole('textbox', { name: 'Add a system package' })).toBeNull()
+      const field = screen.getByLabelText('Extra packages, loading settings')
+      expect(field).toHaveAttribute('aria-disabled', 'true')
+      expect(field).not.toHaveAttribute('disabled')
+    })
+  })
+
   it('explains the toggles through DisabledReason (never native disabled) until settings have loaded', async () => {
     api.getSettings.mockResolvedValue(ok(null))
     setStore({ settings: null })
@@ -409,13 +503,13 @@ describe('Toolchains section', () => {
   it('states the Python row note in the row itself, and that a change makes the image out of date', () => {
     render(<SandboxSettingsPanel />)
     expect(toolchains()).toHaveTextContent('Python 3.12 + uv + bun — Required by the corner-office plugin')
-    expect(toolchains()).toHaveTextContent('Changing a toolchain marks the image out of date until you rebuild it.')
+    expect(toolchains()).toHaveTextContent('Changing a toolchain or the extra packages marks the image out of date until you rebuild it.')
   })
 })
 
 describe('realm skin', () => {
   it('renders every section with the same copy', async () => {
-    setStore({ build: { running: false, lines: ['x'], phase: 'done', requestedFor: null }, status: { a: status('a', true) } })
+    setStore({ build: { running: false, lines: ['x'], phase: 'done', requestedFor: null, failedPackages: [] }, status: { a: status('a', true) } })
     render(<SandboxSettingsPanel skin="realm" onRecreateNow={vi.fn()} />)
 
     for (const name of ['Docker', 'Image', 'Toolchains']) expect(screen.getByRole('region', { name })).toBeInTheDocument()
@@ -438,6 +532,7 @@ const NET_SETTINGS: SandboxSettingsView = {
   defaultAllowlist: ['api.anthropic.com', 'github.com'],
   globalAllowlist: ['global.dev'],
   workspaceAllowlists: { alpha: ['alpha-only.dev'] },
+  extraPackages: [],
 }
 
 const blockedEntry = (domain: string, count = 1): BlockedEntry => ({ domain, count, firstSeen: 't1', lastSeen: 't2' })

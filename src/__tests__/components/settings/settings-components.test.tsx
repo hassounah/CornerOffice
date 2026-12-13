@@ -782,7 +782,7 @@ describe('Settings page', () => {
 // ---------------------------------------------------------------------------
 
 describe('Settings page — settingsRequest', () => {
-  const SETTINGS_VIEW = { toolchains: { node: true, go: true, buildBase: true }, defaultAllowlist: [], globalAllowlist: [], workspaceAllowlists: {} }
+  const SETTINGS_VIEW = { toolchains: { node: true, go: true, buildBase: true }, defaultAllowlist: [], globalAllowlist: [], workspaceAllowlists: {}, extraPackages: [] }
 
   function workspace(slug: string, displayName: string): Workspace {
     return makeWorkspace({ slug, displayName, path: `/home/u/${slug}` })

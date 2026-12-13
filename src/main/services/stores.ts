@@ -7,7 +7,8 @@ import { DiscoveryExclusionSchema, hasNameUnsafeChar, hasPathUnsafeChar } from '
 import { configDir } from './app-home'
 import { createJsonStore } from './json-store'
 import { AllowlistSchema } from './sandbox-allowlist'
-import { CHANNEL_PORT_RANGE, EXTRA_PACKAGE_RE, SANDBOX_SLUG_RE } from './sandbox-spec'
+import { EXTRA_PACKAGE_RE, MAX_EXTRA_PACKAGES } from './sandbox-packages'
+import { CHANNEL_PORT_RANGE, SANDBOX_SLUG_RE } from './sandbox-spec'
 
 // ---------------------------------------------------------------------------
 // stores.ts — the schemas and the four JSON store instances (#0039, TRD §3.3-3.4):
@@ -159,8 +160,6 @@ function portField(field: string) {
       return null
     })
 }
-
-const MAX_EXTRA_PACKAGES = 64
 
 // Invalid entries are dropped one by one (never the whole file); the log names the count, never a value.
 function normalizeExtraPackages(value: unknown): string[] {

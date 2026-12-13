@@ -5,9 +5,10 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { DisabledReason } from '../shared/DisabledReason'
 import { ConfirmDialog } from '../shared/ConfirmDialog'
 import { AllowlistEditor } from './AllowlistEditor'
+import { ExtraPackagesEditor } from './ExtraPackagesEditor'
 import { SandboxActions } from './SandboxActions'
 import { isDomainAllowed } from '../../utils/allowlist-validate'
-import { LIVE_UPDATE_FAILURE_COPY, STOP_UNCONFIRMED_CHIP, dockerStateCopy, isSessionStopping } from '../../utils/sandbox-copy'
+import { LIVE_UPDATE_FAILURE_COPY, STOP_UNCONFIRMED_CHIP, buildFailedCopy, dockerStateCopy, isSessionStopping } from '../../utils/sandbox-copy'
 import type { SandboxSettingsView } from '@main/types/sandbox'
 import { AGENT_DESCRIPTORS } from '@main/agents/descriptors'
 
@@ -226,7 +227,9 @@ function ImageSection({ skin, onRecreateNow }: SectionProps & { onRecreateNow?: 
       </div>
 
       <p aria-live="polite" className="text-sm">
-        {BUILD_STATUS_COPY[build.phase]}
+        {build.phase === 'failed' && build.failedPackages.length > 0
+          ? buildFailedCopy(build.failedPackages)
+          : BUILD_STATUS_COPY[build.phase]}
       </p>
 
       {build.lines.length > 0 && (
@@ -284,6 +287,25 @@ function ToolchainsSection({ skin }: SectionProps): React.ReactElement {
   const settings = useSandboxStore((s) => s.settings)
   const updateSettings = useSandboxStore((s) => s.updateSettings)
   const [error, setError] = useState(false)
+  const writes = useRef<Promise<unknown>>(Promise.resolve())
+
+  // Each edit rewrites the whole list, so writes run one at a time and each is built from the settings the
+  // previous write returned: two quick adds both end up saved. Resolves false when the save failed, so the
+  // editor can keep the user's input and say which change was lost.
+  function savePackages(build: (current: SandboxSettingsView) => string[]): Promise<boolean> {
+    const result = writes.current.then(async () => {
+      const latest = useSandboxStore.getState().settings
+      if (!latest) return false
+      try {
+        await updateSettings({ extraPackages: build(latest) })
+        return true
+      } catch {
+        return false
+      }
+    })
+    writes.current = result
+    return result
+  }
 
   function toggle(key: 'node' | 'go' | 'buildBase', checked: boolean): void {
     if (!settings) return
@@ -335,11 +357,30 @@ function ToolchainsSection({ skin }: SectionProps): React.ReactElement {
           </li>
         ))}
       </ul>
-      <p className={MUTED}>Changing a toolchain marks the image out of date until you rebuild it.</p>
+      <p className={MUTED}>Changing a toolchain or the extra packages marks the image out of date until you rebuild it.</p>
       {error && (
         <p role="alert" className="text-sm">
           Could not save the toolchain settings.
         </p>
+      )}
+
+      <h4 className="text-sm font-medium">Extra packages</h4>
+      {settings ? (
+        <ExtraPackagesEditor
+          entries={settings.extraPackages}
+          onAdd={(name) => savePackages((current) => (current.extraPackages.includes(name) ? current.extraPackages : [...current.extraPackages, name]))}
+          onRemove={(name) => savePackages((current) => current.extraPackages.filter((p) => p !== name))}
+          skin={skin}
+        />
+      ) : (
+        // Not loaded yet: focusable and explained, but not announced as an editable textbox.
+        <DisabledReason reason="Loading settings…" skin={skin}>
+          {(props) => (
+            <span aria-label="Extra packages, loading settings" tabIndex={0} {...props}>
+              Loading settings…
+            </span>
+          )}
+        </DisabledReason>
       )}
     </Section>
   )
@@ -599,13 +640,15 @@ export function SandboxSettingsPanel({ skin = 'office', onRecreateNow, initialWo
   const fetchSettings = useSandboxStore((s) => s.fetchSettings)
   const fetchSummaries = useSandboxStore((s) => s.fetchSummaries)
   const fetchStatus = useSandboxStore((s) => s.fetchStatus)
+  const fetchPackageIndexInfo = useSandboxStore((s) => s.fetchPackageIndexInfo)
   const sandboxSlugs = useSandboxStore((s) => Object.keys(s.summaries).join('\u0000'))
 
   useEffect(() => {
     void fetchEnvironment(true)
     void fetchSettings()
     void fetchSummaries()
-  }, [fetchEnvironment, fetchSettings, fetchSummaries])
+    void fetchPackageIndexInfo()
+  }, [fetchEnvironment, fetchSettings, fetchSummaries, fetchPackageIndexInfo])
 
   // The "N sandboxes use the previous image" prompt needs each sandbox's recreatePending flag.
   useEffect(() => {
