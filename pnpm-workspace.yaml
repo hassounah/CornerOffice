@@ -9,6 +9,9 @@ overrides:
   # node-tar <8.0.2: symlink escapes, PAX header injection and DoS (via app-builder-lib, which still asks for ^7.5.7).
   # app-builder-lib only calls tar.extract and tar.create, which tar 8 keeps; tar 8 needs Node >=22.
   "tar@<8.0.2": "^8.0.2"
+  # node-gyp 12 (via @electron/rebuild) pipes a Node stream into tar.extract, which tar 8 dropped.
+  # node-gyp 13 is built for tar 8; its Node range matches our engines field.
+  "node-gyp@<13.2.0": "^13.2.0"
   # cross-spawn <7.1.1: Windows command and argument injection (via @electron/rebuild).
   "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
   # GHSA-rfgr-cjwv-66j6: semver ReDoS in range parsing. Each major stays on its own patched line.
