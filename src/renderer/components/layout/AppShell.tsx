@@ -3,7 +3,7 @@ import { Outlet } from 'react-router'
 import { OrgSidebar } from './OrgSidebar'
 import { TopBar } from './TopBar'
 import { WindowTitleBar } from './WindowTitleBar'
-import { ShipMomentOverlay } from '../gamification/ShipMoment'
+import { ShipMomentOverlay } from '../ship/ShipMoment'
 import { WorkspaceLiveRegion } from '../shared/LiveRegion'
 import { LegacyNotice } from '../workspaces/LegacyNotice'
 

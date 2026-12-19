@@ -13,7 +13,7 @@ vi.mock('recharts', () => ({
 import { VelocityDisplay } from '../../../renderer/components/gamification/VelocityDisplay'
 import { StreakBadge } from '../../../renderer/components/gamification/StreakBadge'
 import { TeamLevelBadge } from '../../../renderer/components/gamification/TeamLevelBadge'
-import { QualityScore } from '../../../renderer/components/gamification/QualityScore'
+import { QualityScore } from '../../../renderer/components/workspace/QualityScore'
 import type { TeamLevel } from '@main/types/workspace'
 
 // ---------------------------------------------------------------------------

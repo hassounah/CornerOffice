@@ -192,7 +192,7 @@ vi.mock('../../../renderer/components/realm/OverlayBackdrop', () => ({
 vi.mock('../../../renderer/components/layout/WindowTitleBar', () => ({
   WindowTitleBar: () => <div data-testid="window-title-bar" />,
 }))
-vi.mock('../../../renderer/components/gamification/ShipMoment', () => ({
+vi.mock('../../../renderer/components/ship/ShipMoment', () => ({
   ShipMomentOverlay: () => null,
 }))
 

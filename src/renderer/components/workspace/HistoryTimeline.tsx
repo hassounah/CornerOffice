@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { List, type RowComponentProps } from 'react-window'
 import type { ShippedFeature } from '@main/types/workspace'
-import { QualityScore } from '../gamification/QualityScore'
+import { QualityScore } from './QualityScore'
 
 // ---------------------------------------------------------------------------
 // Row
