@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import type { NotificationItem } from '@main/types/gamification'
+import type { NotificationItem } from '@main/types/notification'
 import { useNotificationStore } from '../../../stores/notification-store'
 import { useRealmStore } from '../../../stores/realm-store'
 import { RealmAsset } from '../shared/RealmAsset'

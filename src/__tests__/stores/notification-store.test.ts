@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import type { NotificationItem } from '@main/types/gamification'
+import type { NotificationItem } from '@main/types/notification'
 import { useNotificationStore } from '../../renderer/stores/notification-store'
 import { hasOpenTarget } from '../../renderer/utils/notification-target'
 

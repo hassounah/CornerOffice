@@ -34,8 +34,9 @@ export type {
   VelocityData,
   StreakData,
   WorkspaceLevelEntry,
-  NotificationItem,
 } from './gamification'
+
+export type { NotificationItem } from './notification'
 
 export { VELOCITY_WEIGHTS, LEVEL_THRESHOLDS } from './gamification'
 

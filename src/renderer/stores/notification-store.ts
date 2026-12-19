@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { NotificationItem } from '@main/types/gamification'
+import type { NotificationItem } from '@main/types/notification'
 import { unwrapIpc } from '../utils/ipc'
 import type { IpcResponse } from '../utils/ipc'
 

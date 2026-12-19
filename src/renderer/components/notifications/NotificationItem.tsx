@@ -1,5 +1,5 @@
 import React from 'react'
-import type { NotificationItem as NotificationItemType } from '@main/types/gamification'
+import type { NotificationItem as NotificationItemType } from '@main/types/notification'
 import { RelativeTime } from '../shared/RelativeTime'
 import { SandboxTag } from '../sandbox/SandboxTag'
 import { CopyCommand } from '../sandbox/CopyCommand'

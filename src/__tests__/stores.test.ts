@@ -11,7 +11,7 @@ import type { ActivityFeedItem } from '@main/types/events'
 import type { HomunculusState } from '@main/types/homunculus'
 import type { GamificationState } from '@main/types/gamification'
 import type { Settings } from '@main/services/stores'
-import type { NotificationItem } from '@main/types/gamification'
+import type { NotificationItem } from '@main/types/notification'
 
 // ---------------------------------------------------------------------------
 // Mock window.cornerOffice
