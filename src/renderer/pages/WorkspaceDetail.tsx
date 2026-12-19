@@ -11,7 +11,6 @@ import { DisabledReason } from '../components/shared/DisabledReason'
 import { StartSessionChooser } from '../components/sandbox/StartSessionChooser'
 import { SandboxBadge } from '../components/sandbox/SandboxBadge'
 import { SandboxActions } from '../components/sandbox/SandboxActions'
-import { TeamLevelBadge } from '../components/gamification/TeamLevelBadge'
 import { PipelineTrack } from '../components/workspace/PipelineTrack'
 import { ParkedPipelines } from '../components/workspace/ParkedPipelines'
 import { FeatureBoard } from '../components/workspace/FeatureBoard'
@@ -258,8 +257,6 @@ export default function WorkspaceDetail(): React.ReactElement {
             <CreateWarningNotice slug={workspace.slug} path={workspace.path} />
           </div>
         </div>
-
-        <TeamLevelBadge level={workspace.level} />
 
         <div className="flex items-center gap-2 shrink-0">
           <DisabledReason reason={browseDocsBlockedReason} skin="office">

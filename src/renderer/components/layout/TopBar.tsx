@@ -1,34 +1,7 @@
 import React from 'react'
 import { useLocation } from 'react-router'
-import { useGamificationStore } from '../../stores/gamification-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { guardAction } from '../../hooks/useUnsavedGuard'
-
-// ---------------------------------------------------------------------------
-// Trend indicator — subtle arrow
-// ---------------------------------------------------------------------------
-
-function TrendArrow({ trend }: { trend: 'up' | 'down' | 'flat' }): React.ReactElement {
-  if (trend === 'up') {
-    return (
-      <svg width="10" height="10" viewBox="0 0 10 10" className="text-co-status-active" aria-hidden="true">
-        <path d="M5 2l4 6H1z" fill="currentColor" />
-      </svg>
-    )
-  }
-  if (trend === 'down') {
-    return (
-      <svg width="10" height="10" viewBox="0 0 10 10" className="text-red-400" aria-hidden="true">
-        <path d="M5 8L1 2h8z" fill="currentColor" />
-      </svg>
-    )
-  }
-  return (
-    <svg width="10" height="10" viewBox="0 0 10 10" className="text-co-text-muted" aria-hidden="true">
-      <path d="M1 5h6M5 3l2 2-2 2" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-    </svg>
-  )
-}
 
 // ---------------------------------------------------------------------------
 // TopBar — minimal, transparent, no visual weight
@@ -38,14 +11,8 @@ export function TopBar(): React.ReactElement {
   const location = useLocation()
   const isDashboard = location.pathname === '/'
 
-  const velocity = useGamificationStore((s) => s.velocity)
-  const streak = useGamificationStore((s) => s.streak)
   const companyName = useSettingsStore((s) => s.config?.companyName ?? '')
   const currentRealm = useSettingsStore((s) => s.config?.realm)
-
-  const velocityValue = velocity?.current ?? 0
-  const trend = velocity?.trend ?? 'flat'
-  const streakDays = streak?.currentDays ?? 0
 
   return (
     <header
@@ -57,38 +24,8 @@ export function TopBar(): React.ReactElement {
         {isDashboard ? 'Overview' : companyName || 'Corner Office'}
       </span>
 
-      {/* Right: velocity + streak + realm toggle — understated */}
+      {/* Right: realm toggle */}
       <div className="flex items-center gap-4 ml-auto">
-        {/* Velocity */}
-        <div
-          className="flex items-center gap-1.5"
-          aria-label={`Velocity: ${velocityValue} features per month`}
-        >
-          <span className="text-sm font-semibold tabular-nums text-co-text-primary">
-            {velocityValue}
-          </span>
-          <TrendArrow trend={trend} />
-          <span className="text-[11px] text-co-text-muted" title="Features shipped per month">vel</span>
-        </div>
-
-        {/* Streak */}
-        {streakDays > 0 ? (
-          <span
-            className="inline-flex items-center gap-1 text-[13px] font-medium text-amber-400/80"
-            aria-label={`${streakDays}-day streak`}
-          >
-            <span aria-hidden="true">&#x1F525;</span>
-            <span className="tabular-nums">{streakDays}d</span>
-          </span>
-        ) : (
-          <span
-            className="inline-flex items-center gap-1 text-[13px] text-co-text-muted/50"
-            aria-label="No active streak"
-          >
-            <span aria-hidden="true">&#x1F525;</span>
-            <span className="tabular-nums">0d</span>
-          </span>
-        )}
         {/* Realm toggle — guarded if a document is being edited (§17 R9) */}
         <button
           type="button"

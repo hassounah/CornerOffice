@@ -112,6 +112,15 @@ describe('the workspace list', () => {
     expect(useWorkspaceStore.getState().selectedSlug).toBe('gone')
   })
 
+  it.each([false, true])('shows no level label on a row without a badge (compactView: %s)', (compactView) => {
+    const base = defaultSettings()
+    useSettingsStore.setState({ config: { ...base, appearance: { ...base.appearance, compactView } } })
+    setRegistry([ws('a')])
+    renderSidebar()
+    expect(within(row('WS a')).getByText('WS a')).toBeInTheDocument()
+    expect(within(row('WS a')).queryByText(/^Lv \d/)).toBeNull()
+  })
+
   it('leaves hidden workspaces out of the main list', () => {
     setRegistry([ws('a'), ws('b', { hidden: true })])
     renderSidebar()

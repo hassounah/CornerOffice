@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router'
 
 // ---------------------------------------------------------------------------
@@ -11,14 +11,6 @@ const mockWorkspaceStore = vi.hoisted(() => ({
   selectedSlug: null as string | null,
   selectWorkspace: vi.fn(),
   fetchOne: vi.fn().mockResolvedValue(undefined),
-  loading: false,
-  error: null,
-}))
-
-const mockGamificationStore = vi.hoisted(() => ({
-  velocity: null as { current: number; trend: 'up' | 'down' | 'flat'; sparkline: number[] } | null,
-  streak: null as { currentDays: number; lastShipDate: string } | null,
-  workspaceLevels: {},
   loading: false,
   error: null,
 }))
@@ -35,12 +27,6 @@ const mockSettingsStore = vi.hoisted(() => ({
 vi.mock('../../../renderer/stores/workspace-store', () => ({
   useWorkspaceStore: vi.fn((selector: (s: typeof mockWorkspaceStore) => unknown) =>
     selector(mockWorkspaceStore),
-  ),
-}))
-
-vi.mock('../../../renderer/stores/gamification-store', () => ({
-  useGamificationStore: vi.fn((selector: (s: typeof mockGamificationStore) => unknown) =>
-    selector(mockGamificationStore),
   ),
 }))
 
@@ -82,8 +68,6 @@ describe('AppShell', () => {
     vi.clearAllMocks()
     mockWorkspaceStore.workspaces = []
     mockWorkspaceStore.selectedSlug = null
-    mockGamificationStore.velocity = null
-    mockGamificationStore.streak = null
     mockSettingsStore.config = null
   })
 
@@ -124,26 +108,23 @@ describe('AppShell', () => {
 describe('TopBar', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGamificationStore.velocity = null
-    mockGamificationStore.streak = null
     mockSettingsStore.config = null
   })
 
-  it('renders velocity value', () => {
-    mockGamificationStore.velocity = { current: 14, trend: 'up', sparkline: [] }
-    renderInRouter(<TopBar />)
-    expect(screen.getByText('14')).toBeInTheDocument()
+  it('TopBar shows no velocity or streak', () => {
+    renderInRouter(<TopBar />, '/')
+    expect(screen.getByText('Overview')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Velocity/)).toBeNull()
+    expect(screen.queryByLabelText(/streak/i)).toBeNull()
   })
 
-  it('renders 0 velocity when no data', () => {
-    renderInRouter(<TopBar />)
-    expect(screen.getByText('0')).toBeInTheDocument()
-  })
-
-  it('renders streak badge', () => {
-    mockGamificationStore.streak = { currentDays: 5, lastShipDate: '2024-01-15' }
-    renderInRouter(<TopBar />)
-    expect(screen.getByLabelText('5-day streak')).toBeInTheDocument()
+  it('holds only the label and the realm toggle button', () => {
+    renderInRouter(<TopBar />, '/')
+    const banner = screen.getByRole('banner')
+    expect(within(banner).getByText('Overview')).toBeInTheDocument()
+    const buttons = within(banner).getAllByRole('button')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toHaveAttribute('aria-label', 'Switch to CornerRealm (medieval UI)')
   })
 
   it('shows company name when not on dashboard', () => {

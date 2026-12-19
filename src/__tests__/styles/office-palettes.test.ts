@@ -265,7 +265,7 @@ describe.each(OFFICE_PALETTE_IDS)('office palette %s — WCAG contrast', (id) =>
     },
   )
 
-  // Pills styled `bg-co-accent/20 text-co-accent` (TeamLevelBadge, InstinctCard, ...) put accent
+  // Pills styled `bg-co-accent/20 text-co-accent` (InstinctCard, CrossWorkspacePatterns, ...) put accent
   // text on accent mixed 20% over the card surface.
   it('accent text reaches 4.5:1 on the accent/20 pill tint over bg-secondary', () => {
     const tint = mixHex(vars['co-accent'], vars['co-bg-secondary'], 0.2)

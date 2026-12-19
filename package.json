@@ -103,7 +103,6 @@
     "react-markdown": "^10.1.0",
     "react-router": "^8.5.5",
     "react-window": "^2.3.3",
-    "recharts": "^3.10.1",
     "remark-gfm": "^4.0.1",
     "smol-toml": "^1.9.1",
     "ws": "^8.23.4",

@@ -796,6 +796,14 @@ describe('WorkspaceDetail', () => {
     expect(screen.getByText('Test Workspace')).toBeInTheDocument()
   })
 
+  it('shows no team level', () => {
+    mockWorkspaceStore.workspaces = [makeWorkspace()]
+    render(<WorkspaceDetail />)
+    expect(screen.getByText('Test Workspace')).toBeInTheDocument()
+    expect(screen.queryByText(/^Lv \d/)).toBeNull()
+    expect(screen.queryByLabelText(/Team level/)).toBeNull()
+  })
+
   it('shows workspace path', () => {
     mockWorkspaceStore.workspaces = [makeWorkspace()]
     render(<WorkspaceDetail />)
@@ -814,12 +822,6 @@ describe('WorkspaceDetail', () => {
     mockWorkspaceStore.workspaces = [makeWorkspace({ activePipelines: [], shippedFeatures: [] })]
     render(<WorkspaceDetail />)
     expect(screen.getByText('No features shipped yet.')).toBeInTheDocument()
-  })
-
-  it('renders level badge', () => {
-    mockWorkspaceStore.workspaces = [makeWorkspace()]
-    render(<WorkspaceDetail />)
-    expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
 
   it('calls fetchOne on mount to refresh workspace data', async () => {
