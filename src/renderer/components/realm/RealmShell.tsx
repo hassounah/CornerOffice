@@ -8,6 +8,7 @@ import { guardAction } from '../../hooks/useUnsavedGuard'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useSandboxStore } from '../../stores/sandbox-store'
 import { KingdomMap } from './views/KingdomMap'
+import { RealmExitButton } from './RealmExitButton'
 import { OverlayBackdrop } from './OverlayBackdrop'
 import { realmTokenOverrides } from './realm-chrome'
 import { WorkspaceLiveRegion } from '../shared/LiveRegion'
@@ -392,6 +393,7 @@ export function RealmShell(): React.ReactElement {
         {/* Map is inert when an overlay is open (focus trap) */}
         <div ref={mapContainerRef}>
           <KingdomMap />
+          <RealmExitButton />
         </div>
 
         {/* Primary overlay (wizards-study, settings-chamber, tower) */}

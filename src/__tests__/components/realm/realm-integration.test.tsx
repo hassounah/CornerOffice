@@ -197,6 +197,17 @@ describe('RealmShell', () => {
     expect(screen.getByTestId('kingdom-map')).toBeInTheDocument()
   })
 
+  it('shows the office-view exit button on the map, and makes it inert with the map while an overlay is open', () => {
+    const { rerender } = render(<RealmShell />)
+    const button = screen.getByRole('button', { name: 'Switch to Corner Office (classic UI)' })
+    expect(button.closest('[inert]')).toBeNull()
+
+    mockRealmStore.primaryOverlay = 'tower'
+    mockRealmStore.primaryOverlayContext = { overlayId: 'tower' }
+    rerender(<RealmShell />)
+    expect(button.closest('[inert]')).not.toBeNull()
+  })
+
   it('announces a workspace action in its one live region', () => {
     mockWorkspaceState.announce = 'api added'
     mockWorkspaceState.announceSeq = 1
