@@ -145,9 +145,6 @@ vi.mock('../../../renderer/stores/workspace-store', () => ({
 vi.mock('../../../renderer/stores/activity-store', () => ({
   useActivityStore: Object.assign(vi.fn(), { getState: vi.fn(() => ({ initListeners: vi.fn(() => vi.fn()) })) }),
 }))
-vi.mock('../../../renderer/stores/gamification-store', () => ({
-  useGamificationStore: Object.assign(vi.fn(), { getState: vi.fn(() => ({ initListeners: vi.fn(() => vi.fn()) })) }),
-}))
 vi.mock('../../../renderer/stores/homunculus-store', () => ({
   useHomunculusStore: Object.assign(vi.fn(), { getState: vi.fn(() => ({ initListeners: vi.fn(() => vi.fn()) })) }),
 }))

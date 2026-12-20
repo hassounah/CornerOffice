@@ -67,9 +67,6 @@ interface CornerOfficeAPI {
   homunculus: {
     getState: () => Promise<unknown>
   }
-  gamification: {
-    getState: () => Promise<unknown>
-  }
   activity: {
     getFeed: (limit: number, beforeId?: string) => Promise<unknown>
   }
