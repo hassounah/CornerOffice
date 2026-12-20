@@ -902,6 +902,8 @@ describe('isAvailable', () => {
 describe('stubWorkspace', () => {
   it('a stub has empty content and the given availability', () => {
     const stub = stubWorkspace(makeEntry('my-ws', '/p/my-ws', { displayName: 'Mine' }), 'moved')
-    expect(stub).toMatchObject({ slug: 'my-ws', displayName: 'Mine', availability: 'moved', features: [], shippedFeatures: [], xp: 0 })
+    expect(stub).toMatchObject({ slug: 'my-ws', displayName: 'Mine', availability: 'moved', features: [], shippedFeatures: [] })
+    expect(stub).not.toHaveProperty('level')
+    expect(stub).not.toHaveProperty('xp')
   })
 })

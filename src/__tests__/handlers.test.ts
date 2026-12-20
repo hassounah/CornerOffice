@@ -89,8 +89,6 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: { name: 'Apprentice', tier: 1 },
-    xp: 0,
     ...overrides,
   } as Workspace
 }

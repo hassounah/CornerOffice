@@ -77,8 +77,6 @@ function okWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: { number: 1, name: 'Prototype', xpRequired: 100, xpCurrent: 0 },
-    xp: 0,
     readmeContent: null,
     ...overrides,
   }

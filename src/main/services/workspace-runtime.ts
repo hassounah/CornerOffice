@@ -9,7 +9,6 @@ import { isRefusedAsWorkspace, overlapsAnchored } from './anchored-paths'
 import { resolveRealHome } from './sandbox-paths'
 import type { DocsParserService } from './docs-parser'
 import type { FileWatcherService } from './file-watcher'
-import { calculateLevel, calculateXP } from './gamification'
 import type { HistoryDifferService } from './history-differ'
 import { isUnsafeRoot, computeRepoRootStatus } from './repo-path'
 import { withDeadline } from './fs-deadline'
@@ -144,8 +143,6 @@ export function stubWorkspace(entry: RegistryEntry, availability: Availability):
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: calculateLevel(0),
-    xp: 0,
     readmeContent: null,
   }
 }
@@ -217,7 +214,6 @@ export function parseWorkspace(
   const docsResult = refused ? { features: [], ideationItems: [] } : docsParser.scanDocsRoot(docsRoot)
   const shippedFeatures = parser.parseHistoryMd(path.join(wsPath, '.rix', 'history.md'))
   const pipelines = parser.scanPipelinesDir(path.join(wsPath, '.rix', 'pipelines'))
-  const xp = shippedFeatures.reduce((sum, f) => sum + calculateXP(f), 0)
 
   const ws: Workspace = {
     slug: entry.id,
@@ -243,8 +239,6 @@ export function parseWorkspace(
     shippedFeatures,
     lastActivityTimestamp: computeLastActivityTimestamp(shippedFeatures),
     weekShipCount: computeWeekShipCount(shippedFeatures),
-    level: calculateLevel(xp),
-    xp,
     readmeContent: parser.findReadme(wsPath),
   }
   ws.status = computeStatus(ws, unacknowledged)

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { useParams } from 'react-router'
-import type { Pipeline, Feature, IdeationItem, ShippedFeature, Workspace, TeamLevel } from '@main/types/workspace'
+import type { Pipeline, Feature, IdeationItem, ShippedFeature, Workspace } from '@main/types/workspace'
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -182,16 +182,6 @@ function makeShippedFeature(overrides: Partial<ShippedFeature> = {}): ShippedFea
   }
 }
 
-function makeLevel(overrides: Partial<TeamLevel> = {}): TeamLevel {
-  return {
-    number: 2,
-    name: 'Alpha',
-    xpRequired: 500,
-    xpCurrent: 250,
-    ...overrides,
-  }
-}
-
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     slug: 'test-ws',
@@ -211,8 +201,6 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: makeLevel(),
-    xp: 250,
     readmeContent: null,
     ...overrides,
   }

@@ -39,8 +39,6 @@ export interface Workspace {
   shippedFeatures: ShippedFeature[];
   lastActivityTimestamp: string | null;  // ISO 8601
   weekShipCount: number;           // Features shipped this calendar week
-  level: TeamLevel;
-  xp: number;
   readmeContent: string | null;
 }
 
