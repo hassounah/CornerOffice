@@ -13,7 +13,6 @@ Built for solo devs, indie hackers, and small team founders who run Claude Code 
 - **Terminal emulator** — embedded shell terminals powered by xterm.js and node-pty
 - **Document viewer** — browse TRDs, plans, review reports, and other pipeline artifacts with full markdown rendering
 - **Notifications** — OS-level and in-app notification system with tier-based filtering and quiet hours
-- **Gamification** — XP, levels, streaks, and achievements based on shipping features
 - **Sandbox sessions** — run Claude Code unattended in a local Docker container, on its own git worktree, behind a DNS allowlist (see [Sandbox Sessions](#sandbox-sessions))
 - **Two UI skins** — Office (clean dashboard) and Realm (medieval fantasy theme with a kingdom map, wizard's study, and character sprites)
 
@@ -445,13 +444,13 @@ src/
       channels/      #   Chat UI for Claude sessions
       dashboard/     #   Activity feed, workspace cards
       docviewer/     #   Markdown/YAML document viewer overlay
-      gamification/  #   XP, levels, achievements
       icons/         #   SVG icon components
       layout/        #   App shell, sidebars, navigation
       notifications/ #   Notification panels
       realm/         #   Medieval fantasy UI skin
       settings/      #   Settings panels, plugin status
       shared/        #   Reusable UI primitives
+      ship/          #   Classic ship celebration overlay
       terminal/      #   xterm.js terminal overlay
       workspace/     #   Workspace detail views
     stores/          #   Zustand state stores
