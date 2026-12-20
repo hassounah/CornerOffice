@@ -126,7 +126,6 @@ function rig(overrides: Parameters<typeof makeHandlerDeps>[0] = {}): Rig {
     workspaces,
     activityFeed: [],
     notifications: [],
-    gamificationState: {} as AppState['gamificationState'],
     homunculusState: null,
     registry: registry as unknown as AppState['registry'],
     runtime: runtime as unknown as AppState['runtime'],

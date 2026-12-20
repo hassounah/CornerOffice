@@ -3,14 +3,13 @@ import fsp from 'fs/promises'
 import path from 'path'
 import { isDeepStrictEqual } from 'util'
 import log from 'electron-log/main'
-import { GAMIFICATION_CHANNELS, WORKSPACE_CHANNELS } from '../ipc/channels'
-import type { GamificationState } from '../types/gamification'
+import { WORKSPACE_CHANNELS } from '../ipc/channels'
 import type { Availability, ShippedFeature, Workspace, WorkspaceStatus } from '../types/workspace'
 import { isRefusedAsWorkspace, overlapsAnchored } from './anchored-paths'
 import { resolveRealHome } from './sandbox-paths'
 import type { DocsParserService } from './docs-parser'
 import type { FileWatcherService } from './file-watcher'
-import { buildStreakData, buildVelocityData, calculateLevel, calculateXP } from './gamification'
+import { calculateLevel, calculateXP } from './gamification'
 import type { HistoryDifferService } from './history-differ'
 import { isUnsafeRoot, computeRepoRootStatus } from './repo-path'
 import { withDeadline } from './fs-deadline'
@@ -20,10 +19,10 @@ import type { WorkspaceParserService } from './workspace-parser'
 // ---------------------------------------------------------------------------
 // workspace-runtime.ts — turns registry entries into live `Workspace` objects (#0039, TRD §3.10).
 //
-// Owns availability (the §3.10 table), parsing, watching, and the shared gamification recompute.
+// Owns availability (the §3.10 table), parsing and watching.
 // Fails closed: an entry is usable only when it is `ok`; `checking` entries, and entries with a
 // probe in flight, are NOT available. `checking` and every non-`ok` state is a stub (empty arrays,
-// not parsed, not watched, excluded from history and gamification).
+// not parsed, not watched, excluded from history).
 // ---------------------------------------------------------------------------
 
 /** Every fs call of one availability probe must finish within this. */
@@ -62,7 +61,6 @@ export const realRuntimeFs: RuntimeFs = {
 /** The slice of `AppState` the runtime owns. */
 export interface RuntimeAppState {
   workspaces: Map<string, Workspace>
-  gamificationState: GamificationState
 }
 
 export interface WorkspaceRuntimeDeps {
@@ -73,12 +71,10 @@ export interface WorkspaceRuntimeDeps {
   push: (channel: string, payload: unknown) => void
   /** Unacknowledged attention events for a workspace id (drives `status`). */
   unacknowledgedAttention?: (id: string) => number
-  /** Called after each gamification recompute, so the caller can persist it. */
-  onGamification?: (state: GamificationState) => void
   fs?: RuntimeFs
   probeDeadlineMs?: number
   now?: () => number
-  /** Trailing delay of the coalesced `LIST_CHANGED` / gamification flush (default 100 ms). */
+  /** Trailing delay of the coalesced `LIST_CHANGED` flush (default 100 ms). */
   flushDelayMs?: number
   /** Minimum time between two coalesced flushes (default 250 ms). */
   flushMinIntervalMs?: number
@@ -253,23 +249,6 @@ export function parseWorkspace(
   }
   ws.status = computeStatus(ws, unacknowledged)
   return ws
-}
-
-/**
- * The one gamification recompute (replaces the duplicates in `index.ts`). Only `ok` workspaces
- * count: stubs carry no history.
- */
-export function recomputeGamification(appState: RuntimeAppState): GamificationState {
-  const live = [...appState.workspaces.values()].filter((w) => w.availability === 'ok')
-  const workspaceLevels: Record<string, { xp: number; level: number }> = {}
-  for (const w of live) workspaceLevels[w.slug] = { xp: w.xp, level: w.level.number }
-  const allShipped = live.flatMap((w) => w.shippedFeatures)
-  appState.gamificationState = {
-    velocity: buildVelocityData(allShipped),
-    streak: buildStreakData(allShipped),
-    workspaceLevels,
-  }
-  return appState.gamificationState
 }
 
 function errorCode(err: unknown): string | null {
@@ -502,47 +481,33 @@ export function createWorkspaceRuntime(deps: WorkspaceRuntimeDeps): WorkspaceRun
 
   // ---- state transitions ----
 
-  const updateGamification = (): void => {
-    const state = recomputeGamification(appState)
-    deps.onGamification?.(state)
-    push(GAMIFICATION_CHANNELS.UPDATED, state)
-  }
-
   // ---- coalesced pushes ----
 
   /** Slugs changed since the last `LIST_CHANGED`, and the reason of the latest change. */
   const dirtySlugs = new Set<string>()
   let dirtyReason: ListChangedReason = 'recheck'
-  let gamificationDirty = false
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   let lastFlushAt = Number.NEGATIVE_INFINITY
-  /** Init probes still running. Gamification is only computed once this is 0, never from a partial set. */
+  /** Init probes still running. When the last one settles, the remainder is flushed at once, not on the timer. */
   let initPending = 0
 
-  /** Push what is dirty now: one `LIST_CHANGED` with the union of slugs, and the gamification recompute if due. */
+  /** Push what is dirty now: one `LIST_CHANGED` with the union of slugs. */
   const flush = (): void => {
     if (flushTimer) {
       clearTimeout(flushTimer)
       flushTimer = null
     }
-    if (dirtySlugs.size === 0 && !gamificationDirty) return
+    if (dirtySlugs.size === 0) return
     lastFlushAt = Date.now()
-    if (gamificationDirty && initPending === 0) {
-      gamificationDirty = false
-      updateGamification()
-    }
-    if (dirtySlugs.size > 0) {
-      const slugs = [...dirtySlugs]
-      dirtySlugs.clear()
-      push(WORKSPACE_CHANNELS.LIST_CHANGED, { reason: dirtyReason, slugs })
-    }
+    const slugs = [...dirtySlugs]
+    dirtySlugs.clear()
+    push(WORKSPACE_CHANNELS.LIST_CHANGED, { reason: dirtyReason, slugs })
   }
 
   /** Mark dirty and flush on a trailing timer, at most one flush per `flushMinIntervalMs`. */
   const markDirty = (slugs: readonly string[], reason: ListChangedReason): void => {
     for (const slug of slugs) dirtySlugs.add(slug)
     dirtyReason = reason
-    gamificationDirty = true
     if (flushTimer) return
     const delay = Math.max(flushDelayMs, lastFlushAt + flushMinIntervalMs - Date.now())
     flushTimer = setTimeout(flush, delay)
@@ -692,7 +657,7 @@ export function createWorkspaceRuntime(deps: WorkspaceRuntimeDeps): WorkspaceRun
           })
           .finally(() => {
             initPending--
-            // The init set has settled: push the remainder and compute gamification once, from the full set.
+            // The init set has settled: push the remainder at once.
             if (initPending === 0) flush()
           }),
       )

@@ -44,7 +44,6 @@ function stateWith(...workspaces: Workspace[]): AppState {
     workspaces: map,
     activityFeed: [],
     notifications: [],
-    gamificationState: {} as AppState['gamificationState'],
     homunculusState: null,
     registry: {} as AppState['registry'],
     runtime: fakeRuntime(map, () => {

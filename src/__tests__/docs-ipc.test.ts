@@ -79,7 +79,6 @@ beforeEach(() => {
     workspaces,
     activityFeed: [],
     notifications: [],
-    gamificationState: {} as unknown as import('../main/types').GamificationState,
     homunculusState: null,
     registry: {} as unknown as import('../main/ipc/handlers').AppState['registry'],
     runtime: fakeRuntime(workspaces),

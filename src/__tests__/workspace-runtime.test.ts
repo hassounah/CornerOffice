@@ -10,7 +10,6 @@ import { WorkspaceParserService } from '@main/services/workspace-parser'
 import type { HistoryDifferService } from '@main/services/history-differ'
 import {
   createWorkspaceRuntime,
-  recomputeGamification,
   stubWorkspace,
   MAX_PROBE_BUDGET,
   RECHECK_THROTTLE_MS,
@@ -18,17 +17,7 @@ import {
   type WorkspaceRuntime,
   type WorkspaceRuntimeDeps,
 } from '@main/services/workspace-runtime'
-import { calculateLevel } from '@main/services/gamification'
-import type { GamificationState } from '@main/types/gamification'
-import type { Workspace } from '@main/types/workspace'
-import { makeWorkspace } from './helpers/workspace-fixture'
 import { deferred, fsError, flush, makeEntry, makeRuntimeSandbox, StubRuntimeFs, type RuntimeSandbox } from './helpers/runtime-fixture'
-
-const EMPTY_GAMIFICATION: GamificationState = {
-  velocity: { weeks: [], currentWeekCount: 0, avgPerWeek: 0, trend: 'flat' } as unknown as GamificationState['velocity'],
-  streak: { current: 0, longest: 0, lastShipDate: null } as unknown as GamificationState['streak'],
-  workspaceLevels: {},
-}
 
 interface Rig {
   runtime: WorkspaceRuntime
@@ -46,7 +35,7 @@ let sandbox: RuntimeSandbox
 
 function rig(deadline = 25, extra: Partial<WorkspaceRuntimeDeps> = {}): Rig {
   const stub = new StubRuntimeFs()
-  const state: RuntimeAppState = { workspaces: new Map(), gamificationState: EMPTY_GAMIFICATION }
+  const state: RuntimeAppState = { workspaces: new Map() }
   const pushes: Rig['pushes'] = []
   const parser = new WorkspaceParserService()
   const unack = { value: 0 }
@@ -302,9 +291,8 @@ describe('whenSynced', () => {
 describe('coalesced pushes', () => {
   const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-  it('50 probes give a bounded number of LIST_CHANGED pushes, one final flush, nothing left unflushed, gamification once', async () => {
-    const onGamification = vi.fn()
-    const r = rig(500, { flushDelayMs: 10, flushMinIntervalMs: 40, onGamification })
+  it('50 probes give a bounded number of LIST_CHANGED pushes, one final flush, nothing left unflushed', async () => {
+    const r = rig(500, { flushDelayMs: 10, flushMinIntervalMs: 40 })
     const entries = Array.from({ length: 50 }, (_, i) => makeEntry(`ws-${i}`, sandbox.mkWorkspace(`ws-${i}`)))
 
     await r.runtime.init(entries)
@@ -319,29 +307,33 @@ describe('coalesced pushes', () => {
     const count = r.pushes.length
     await sleep(80)
     expect(r.pushes).toHaveLength(count)
-    expect(onGamification).toHaveBeenCalledTimes(1)
-    expect(Object.keys(onGamification.mock.calls[0][0].workspaceLevels)).toHaveLength(50)
+    // Nothing is pushed on a gamification channel any more.
+    // pins removal of #0042, do not delete
+    expect(r.pushes.some((p) => p.channel.startsWith('gamification:'))).toBe(false)
   })
 
-  it('never computes or persists gamification from a partial init set', async () => {
-    const onGamification = vi.fn()
-    const r = rig(5_000, { flushDelayMs: 10, flushMinIntervalMs: 20, onGamification })
+  it('finished init probes are pushed before the whole init set settles; the last probe\'s settle flushes the remainder at once', async () => {
+    const r = rig(5_000, { flushDelayMs: 200, flushMinIntervalMs: 20 })
     const entries = Array.from({ length: 5 }, (_, i) => makeEntry(`ws-${i}`, sandbox.mkWorkspace(`ws-${i}`)))
     const gate = deferred()
     r.fs.statGates.set(entries[4].path, gate)
 
     await r.runtime.init(entries)
-    await sleep(80)
+    await vi.waitFor(
+      () => expect(listChanged(r).flatMap((p) => p.slugs).sort()).toEqual(['ws-0', 'ws-1', 'ws-2', 'ws-3']),
+      { timeout: 2_000 },
+    )
     expect(r.state.workspaces.get('ws-0')?.availability).toBe('ok')
-    // The finished probes were pushed, but gamification waits for the whole init set.
-    expect(listChanged(r).flatMap((p) => p.slugs).sort()).toEqual(['ws-0', 'ws-1', 'ws-2', 'ws-3'])
-    expect(onGamification).not.toHaveBeenCalled()
-    expect(r.pushes.some((p) => p.channel === 'gamification:updated')).toBe(false)
 
     gate.resolve()
     await r.runtime.settled()
-    expect(onGamification).toHaveBeenCalledTimes(1)
+    // No sleep: the stub fs is all microtasks, so the 200 ms trailing timer cannot have fired. Without
+    // `initPending` the last push would wait for it and this would fail.
     expect(listChanged(r).at(-1)?.slugs).toEqual(['ws-4'])
+
+    const n = r.pushes.length
+    await sleep(250)
+    expect(r.pushes).toHaveLength(n)
   })
 
   it('flushes at most once per minimum interval', async () => {
@@ -547,14 +539,15 @@ describe('sync', () => {
     expect(r.state.workspaces.get('one')?.path).toBe(moved.path)
   })
 
-  it('updates gamification after a sync and excludes non-ok workspaces', async () => {
+  it('a sync excludes non-ok workspaces from parsing and pushes LIST_CHANGED', async () => {
     const r = rig()
     const good = makeEntry('good', sandbox.mkWorkspace('good'))
     const bad = makeEntry('bad', sandbox.mkWorkspace('bad'))
     r.fs.realErrors.set(bad.path, fsError('ENOENT'))
     await r.runtime.sync([good, bad], 'added')
-    expect(Object.keys(r.state.gamificationState.workspaceLevels)).toEqual(['good'])
-    expect(r.pushes.some((p) => p.channel === 'gamification:updated')).toBe(true)
+    expect(r.state.workspaces.get('good')?.availability).toBe('ok')
+    expect(r.state.workspaces.get('bad')?.availability).toBe('missing')
+    expect(listChanged(r)).toEqual([{ reason: 'added', slugs: ['good', 'bad'] }])
   })
 
   it('a sync that arrives while an init probe is pending wins over the stale probe result', async () => {
@@ -613,7 +606,6 @@ describe('parse failures fail closed, visibly', () => {
     expect(r.runtime.isAvailable('bad')).toBe(false)
     expect(unhandled).toEqual([])
     expect(listChanged(r).flatMap((c) => c.slugs).sort()).toEqual(['bad', 'good'])
-    expect(r.pushes.some((p) => p.channel === 'gamification:updated')).toBe(true)
     const logged = mockLog.warn.mock.calls.map((c) => String(c[0])).join('\n')
     expect(logged).toContain('workspace "bad"')
     expect(logged).not.toContain(bad.path)
@@ -629,7 +621,6 @@ describe('parse failures fail closed, visibly', () => {
     expect(r.state.workspaces.get('bad')?.availability).toBe('unreachable')
     expect(r.state.workspaces.get('good')?.availability).toBe('ok')
     expect(listChanged(r)).toEqual([{ reason: 'added', slugs: ['bad', 'good'] }])
-    expect(r.pushes.some((p) => p.channel === 'gamification:updated')).toBe(true)
   })
 
   it('a failing re-parse on an ok -> ok docsRoot change leaves an unreachable stub, unwatched', async () => {
@@ -908,18 +899,7 @@ describe('isAvailable', () => {
   })
 })
 
-describe('recomputeGamification / stubWorkspace', () => {
-  it('counts only ok workspaces', () => {
-    const state: RuntimeAppState = { workspaces: new Map(), gamificationState: EMPTY_GAMIFICATION }
-    const ok = makeWorkspace({ slug: 'ok', xp: 50, level: calculateLevel(50) })
-    const stubbed: Workspace = { ...makeWorkspace({ slug: 'stub', xp: 999 }), availability: 'missing' }
-    state.workspaces.set('ok', ok)
-    state.workspaces.set('stub', stubbed)
-    const result = recomputeGamification(state)
-    expect(Object.keys(result.workspaceLevels)).toEqual(['ok'])
-    expect(state.gamificationState).toBe(result)
-  })
-
+describe('stubWorkspace', () => {
   it('a stub has empty content and the given availability', () => {
     const stub = stubWorkspace(makeEntry('my-ws', '/p/my-ws', { displayName: 'Mine' }), 'moved')
     expect(stub).toMatchObject({ slug: 'my-ws', displayName: 'Mine', availability: 'moved', features: [], shippedFeatures: [], xp: 0 })

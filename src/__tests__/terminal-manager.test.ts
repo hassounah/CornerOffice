@@ -106,7 +106,6 @@ function makeAppState(workspaces: Workspace[] = []): AppState {
     workspaces: map,
     activityFeed: [],
     notifications: [],
-    gamificationState: {} as never,
     homunculusState: null,
     registry: {} as never,
     runtime: fakeRuntime(map),

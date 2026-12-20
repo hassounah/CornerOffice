@@ -248,14 +248,18 @@ describe('Preload channel whitelist', () => {
   })
 
   it('rejects non-whitelisted channels', () => {
-    const blocked = ['arbitrary', 'workspace:delete', 'shell:exec', 'fs:read', '', 'main:ready:extra', '../../../evil']
+    // The removed gamification channels must not be re-added to the whitelist unnoticed.
+    // pins removal of #0042, do not delete
+    const blocked = ['arbitrary', 'workspace:delete', 'shell:exec', 'fs:read', '', 'main:ready:extra', '../../../evil', 'gamification:updated', 'gamification:getState']
+    expect(isAllowedChannel('main:ready')).toBe(true)
+    expect(isAllowedChannel('feature:shipped')).toBe(true)
     for (const ch of blocked) {
       expect(isAllowedChannel(ch)).toBe(false)
     }
   })
 
-  it('whitelist has exactly 22 entries', () => {
-    expect(ALLOWED_PUSH_CHANNELS).toHaveLength(22)
+  it('whitelist has exactly 21 entries', () => {
+    expect(ALLOWED_PUSH_CHANNELS).toHaveLength(21)
   })
 
   it('includes the workspace registry push channels', () => {

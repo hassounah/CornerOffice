@@ -11,7 +11,6 @@ export const ALLOWED_PUSH_CHANNELS = [
   'feature:shipped',
   'homunculus:instinctAdded',
   'homunculus:evolved',
-  'gamification:updated',
   'notification:new',
   'notification:clicked',
   'main:ready',
@@ -70,10 +69,6 @@ export const api = {
 
   homunculus: {
     getState: () => ipcRenderer.invoke('homunculus:getState'),
-  },
-
-  gamification: {
-    getState: () => ipcRenderer.invoke('gamification:getState'),
   },
 
   activity: {

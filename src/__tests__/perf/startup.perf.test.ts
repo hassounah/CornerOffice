@@ -9,7 +9,6 @@ import { WorkspaceParserService } from '@main/services/workspace-parser'
 import { DocsParserService } from '@main/services/docs-parser'
 import { resetActiveProfileForTests, setActiveProfile, type Profile } from '@main/services/app-home'
 import { createWorkspaceRuntime, type RuntimeAppState } from '@main/services/workspace-runtime'
-import type { GamificationState } from '@main/types/gamification'
 
 // ---------------------------------------------------------------------------
 // startup.perf.test.ts — registry startup cost (#0039, steps 0.2 / 2.3 / 3.7).
@@ -112,10 +111,7 @@ describe('registry startup', () => {
     const initRuns: number[] = []
     const settledRuns: number[] = []
     for (let i = 0; i < RUNS; i++) {
-      const state: RuntimeAppState = {
-        workspaces: new Map(),
-        gamificationState: { velocity: {}, streak: {}, workspaceLevels: {} } as unknown as GamificationState,
-      }
+      const state: RuntimeAppState = { workspaces: new Map() }
       const runtime = createWorkspaceRuntime({ appState: state, parser: new WorkspaceParserService(), docsParser: new DocsParserService(), push: () => {} })
       const start = performance.now()
       await runtime.init(entries)

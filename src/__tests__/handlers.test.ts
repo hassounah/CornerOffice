@@ -3,10 +3,10 @@ import type { IpcResponse } from '../main/types/ipc'
 import { AGENT_IDS } from '../main/agents/descriptors'
 import { HANDLERS } from '../main/agents/registry'
 import type { AppState } from '../main/ipc/handlers'
-import type { Workspace, ActivityFeedItem, NotificationItem, GamificationState, HomunculusState } from '../main/types'
+import type { Workspace, ActivityFeedItem, NotificationItem, HomunculusState } from '../main/types'
 import type { ChannelSession, PluginStatus } from '../main/types/channels'
-import { clipboard } from 'electron'
-import { buildRealHandlers as buildHandlersWithDeps } from '../main/ipc/handlers'
+import { clipboard, ipcMain } from 'electron'
+import { buildRealHandlers as buildHandlersWithDeps, registerHandlers, swapHandlers } from '../main/ipc/handlers'
 import { TERMINAL_IPC } from '../main/ipc/channels'
 
 // ---------------------------------------------------------------------------
@@ -146,7 +146,6 @@ beforeEach(() => {
     workspaces: new Map([['test-ws', makeWorkspace()]]),
     activityFeed: [],
     notifications: [],
-    gamificationState: { velocity: 0 } as unknown as GamificationState,
     homunculusState: { instincts: [] } as unknown as HomunculusState,
     registry: {} as unknown as AppState['registry'],
     runtime: {} as unknown as AppState['runtime'],
@@ -223,18 +222,6 @@ describe('homunculus:getState', () => {
     const handler = getHandler('homunculus:getState')
     const result = await handler(fakeEvent, undefined) as IpcResponse<unknown>
     expect(result.data).toEqual({ instincts: [] })
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Gamification handler
-// ---------------------------------------------------------------------------
-
-describe('gamification:getState', () => {
-  it('returns current gamification state', async () => {
-    const handler = getHandler('gamification:getState')
-    const result = await handler(fakeEvent, undefined) as IpcResponse<unknown>
-    expect(result.data).toEqual({ velocity: 0 })
   })
 })
 
@@ -826,7 +813,30 @@ vi.mock('electron', async (importOriginal) => {
       }),
     },
     clipboard: { readText: vi.fn() },
+    ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   }
+})
+
+// ---------------------------------------------------------------------------
+// No gamification channel is registered (#0042)
+// ---------------------------------------------------------------------------
+
+describe('registered channels', () => {
+  it('registers no gamification channel, as a stub or as a real handler', () => {
+    const real = handlers
+    registerHandlers()
+    swapHandlers(real)
+    const channels = vi.mocked(ipcMain.handle).mock.calls.map(([channel]) => channel)
+
+    // Positive controls: the mock is wired and the stub and real registrations both reach it.
+    expect(channels.filter((c) => c === 'homunculus:getState')).toHaveLength(2)
+    expect(ipcMain.removeHandler).toHaveBeenCalled()
+
+    // The gamification IPC surface is removed and must not come back unnoticed.
+    // pins removal of #0042, do not delete
+    expect(channels.filter((c) => c.startsWith('gamification:'))).toEqual([])
+    expect(Object.keys(real).filter((c) => c.startsWith('gamification:'))).toEqual([])
+  })
 })
 
 describe('shell:openExternal', () => {

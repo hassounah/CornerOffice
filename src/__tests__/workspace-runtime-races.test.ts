@@ -6,23 +6,16 @@ vi.mock('electron-log/main', () => ({ default: mockLog }))
 import { DocsParserService } from '@main/services/docs-parser'
 import { WorkspaceParserService } from '@main/services/workspace-parser'
 import { createWorkspaceRuntime, type RuntimeAppState, type WorkspaceRuntime } from '@main/services/workspace-runtime'
-import type { GamificationState } from '@main/types/gamification'
 import { deferred, fsError, flush, makeEntry, makeRuntimeSandbox, StubRuntimeFs, type RuntimeSandbox } from './helpers/runtime-fixture'
 
 // #0039 fix F3: syncs and rechecks run on separate queues, so a probe can be in flight while a sync removes the
 // entry or swaps its path. The stale result must be dropped (id + path guard).
 
-const EMPTY_GAMIFICATION: GamificationState = {
-  velocity: { weeks: [], currentWeekCount: 0, avgPerWeek: 0, trend: 'flat' } as unknown as GamificationState['velocity'],
-  streak: { current: 0, longest: 0, lastShipDate: null } as unknown as GamificationState['streak'],
-  workspaceLevels: {},
-}
-
 let sandbox: RuntimeSandbox
 
 function rig(): { runtime: WorkspaceRuntime; state: RuntimeAppState; fs: StubRuntimeFs } {
   const stub = new StubRuntimeFs()
-  const state: RuntimeAppState = { workspaces: new Map(), gamificationState: EMPTY_GAMIFICATION }
+  const state: RuntimeAppState = { workspaces: new Map() }
   const runtime = createWorkspaceRuntime({
     appState: state,
     parser: new WorkspaceParserService(),

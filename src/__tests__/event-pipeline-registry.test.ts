@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ app: { exit: vi.fn() } }))
 vi.mock('electron-log/main', () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
-import { ACTIVITY_CHANNELS, GAMIFICATION_CHANNELS, WORKSPACE_CHANNELS } from '../main/ipc/channels'
+import { ACTIVITY_CHANNELS, WORKSPACE_CHANNELS } from '../main/ipc/channels'
 import { EventParserService } from '../main/services/event-parser'
 import { createEventIngestor, readOwnNumber } from '../main/services/event-ingest'
 import type { EventIngestorDeps, IngestAppState } from '../main/services/event-ingest'
@@ -62,7 +62,6 @@ interface Rig {
   send: ReturnType<typeof vi.fn>
   dispatch: ReturnType<typeof vi.fn>
   updateField: ReturnType<typeof vi.fn>
-  recomputeGamification: ReturnType<typeof vi.fn>
   recomputeStatus: ReturnType<typeof vi.fn>
   cache: () => StateCache
 }
@@ -72,7 +71,6 @@ function rig(entries: RegistryEntry[], opts: { unack?: Record<string, number>; e
   const appState: IngestAppState = {
     workspaces: new Map(entries.map((e) => [e.id, makeWorkspace({ slug: e.id, path: e.path })])),
     activityFeed: [],
-    gamificationState: { velocity: [], streak: { currentDays: 0, lastShipDate: null }, workspaceLevels: {} },
     channelDiscovery: null,
     sandboxManager: null,
   } as unknown as IngestAppState
@@ -81,7 +79,6 @@ function rig(entries: RegistryEntry[], opts: { unack?: Record<string, number>; e
   const updateField = vi.fn(<K extends keyof StateCache>(key: K, value: StateCache[K]) => {
     cache = { ...cache, [key]: value }
   })
-  const recomputeGamification = vi.fn(() => appState.gamificationState)
   const recomputeStatus = vi.fn()
   const classifier = new NotificationService({
     showOsNotification: () => undefined,
@@ -110,9 +107,8 @@ function rig(entries: RegistryEntry[], opts: { unack?: Record<string, number>; e
     isActivityPushSuppressed: () => false,
     send,
     recomputeStatus,
-    recomputeGamification,
   }
-  return { ingest: createEventIngestor(deps), appState, send, dispatch, updateField, recomputeGamification, recomputeStatus, cache: () => cache }
+  return { ingest: createEventIngestor(deps), appState, send, dispatch, updateField, recomputeStatus, cache: () => cache }
 }
 
 beforeEach(() => {
@@ -188,14 +184,12 @@ describe('an unattributed host event', () => {
     expect(r.dispatch).toHaveBeenCalledTimes(2)
     for (const [n] of r.dispatch.mock.calls) expect(n.workspace).toBe('?ghost')
 
-    // No unack counts, status, gamification or state-cache writes, and no STATUS_CHANGED.
+    // No unack counts, status or state-cache writes, and no STATUS_CHANGED.
     expect(r.updateField).not.toHaveBeenCalled()
     expect(r.cache()).toBe(before)
     expect(r.recomputeStatus).not.toHaveBeenCalled()
-    expect(r.recomputeGamification).not.toHaveBeenCalled()
     const channels = r.send.mock.calls.map(([c]) => c)
     expect(channels).not.toContain(WORKSPACE_CHANNELS.STATUS_CHANGED)
-    expect(channels).not.toContain(GAMIFICATION_CHANNELS.UPDATED)
     expect(channels).not.toContain('feature:shipped')
     expect(channels).toEqual([ACTIVITY_CHANNELS.NEW_ITEM, ACTIVITY_CHANNELS.NEW_ITEM])
   })
@@ -250,13 +244,14 @@ describe('per-workspace state for a registered workspace', () => {
     expect(r.updateField).not.toHaveBeenCalled()
   })
 
-  it('a shipped feature pushes the overlay and recomputes gamification once', () => {
+  it('a shipped feature pushes feature:shipped once', () => {
     const r = rig([entry('api', '/home/u/api')])
     r.ingest(writeHostEvents('api', [eventLine({ event: 'Stop', data: { featureShipped: true }, cwd: '/home/u/api' })]))
-    expect(r.recomputeGamification).toHaveBeenCalledTimes(1)
     const channels = r.send.mock.calls.map(([c]) => c)
-    expect(channels).toContain('feature:shipped')
-    expect(channels).toContain(GAMIFICATION_CHANNELS.UPDATED)
+    expect(channels.filter((c) => c === 'feature:shipped')).toHaveLength(1)
+    // Nothing pushes on a gamification channel any more.
+    // pins removal of #0042, do not delete
+    expect(channels.some((c) => c.startsWith('gamification:'))).toBe(false)
   })
 
   it('a constructor workspace gets an attention event, then a clear: the map holds numbers (Sec M5)', () => {
