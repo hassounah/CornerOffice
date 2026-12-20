@@ -18,16 +18,6 @@ const HistoryEntryKeySchema = z.object({
 const StateCacheSchema = z.object({
   version: z.number().int().positive(),
   lastUpdated: z.string(),
-  velocity: z.object({
-    current: z.number(),
-    sparkline: z.array(z.number()).length(28),
-    trend: z.enum(['up', 'down', 'flat']),
-  }),
-  streak: z.object({
-    currentDays: z.number().int().min(0),
-    lastShipDate: z.string().nullable(),
-  }),
-  workspaceLevels: z.record(z.string(), z.object({ xp: z.number(), level: z.number() })),
   historyChecksums: z.record(z.string(), z.string()),
   lastKnownHistoryEntries: z.record(z.string(), z.array(HistoryEntryKeySchema)),
   eventFileOffsets: z.record(z.string(), z.number()),
@@ -39,6 +29,8 @@ const StateCacheSchema = z.object({
 // Helpers
 // ---------------------------------------------------------------------------
 
+// Do not bump (#0042): a bump would reset the whole cache. The removed velocity, streak and workspaceLevels keys
+// in an old state.json are dropped by zod's default strip on load and leave the disk on the next write.
 const CURRENT_VERSION = 1
 const DEBOUNCE_MS = 200
 
@@ -58,16 +50,6 @@ function defaultState(): StateCache {
   return {
     version: CURRENT_VERSION,
     lastUpdated: new Date().toISOString(),
-    velocity: {
-      current: 0,
-      sparkline: new Array(28).fill(0) as number[],
-      trend: 'flat',
-    },
-    streak: {
-      currentDays: 0,
-      lastShipDate: null,
-    },
-    workspaceLevels: {},
     historyChecksums: {},
     lastKnownHistoryEntries: {},
     eventFileOffsets: {},
