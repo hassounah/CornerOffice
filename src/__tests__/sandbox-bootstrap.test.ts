@@ -123,7 +123,6 @@ describe('probeSandboxWhenSettled (#0039 3.6: reconcile must see available works
     })
     const appState = {
       workspaces: new Map(),
-      gamificationState: { velocity: [], streak: { currentDays: 0, lastShipDate: null }, workspaceLevels: {} },
     } as unknown as Parameters<typeof createWorkspaceRuntime>[0]['appState']
     const runtime = createWorkspaceRuntime({
       appState,

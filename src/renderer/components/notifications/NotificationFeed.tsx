@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import type { NotificationItem as NotificationItemType } from '@main/types/gamification'
+import type { NotificationItem as NotificationItemType } from '@main/types/notification'
 import { NotificationItem } from './NotificationItem'
 
 type TierFilter = 'all' | NotificationItemType['tier']

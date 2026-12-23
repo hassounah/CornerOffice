@@ -86,8 +86,6 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: { number: 1, name: 'Prototype', xpRequired: 100, xpCurrent: 0 },
-    xp: 0,
     readmeContent: null,
     ...overrides,
   }
@@ -218,9 +216,10 @@ describe('WorkspaceCard', () => {
     expect(screen.getByText('Test Workspace')).toBeInTheDocument()
   })
 
-  it('renders level number', () => {
+  it('shows no level label', () => {
     render(<WorkspaceCard workspace={makeWorkspace()} />)
-    expect(screen.getByText('Lv 1')).toBeInTheDocument()
+    expect(screen.getByText('Test Workspace')).toBeInTheDocument()
+    expect(screen.queryByText(/^Lv \d/)).toBeNull()
   })
 
   it('navigates on click', async () => {
@@ -366,7 +365,7 @@ describe('WorkspaceCard', () => {
     const btn = screen.getByRole('button')
     expect(btn).toBeInTheDocument()
     expect(screen.getByText('Test Workspace')).toBeInTheDocument()
-    expect(screen.getByText('Lv 1')).toBeInTheDocument()
+    expect(screen.queryByText(/^Lv \d/)).toBeNull()
   })
 
   it('compact view shows pipeline badge when active pipeline exists', () => {

@@ -3,7 +3,6 @@ import { MemoryRouter, Routes, Route, useNavigate } from 'react-router'
 import { AppShell } from './components/layout/AppShell'
 import { useActivityStore } from './stores/activity-store'
 import { useWorkspaceStore } from './stores/workspace-store'
-import { useGamificationStore } from './stores/gamification-store'
 import { useHomunculusStore } from './stores/homunculus-store'
 import { useNotificationStore } from './stores/notification-store'
 import { useChannelsStore } from './stores/channels-store'
@@ -206,7 +205,6 @@ function GlobalListeners(): null {
     const cleanups = [
       useActivityStore.getState().initListeners(),
       useWorkspaceStore.getState().initListeners(),
-      useGamificationStore.getState().initListeners(),
       useHomunculusStore.getState().initListeners(),
       useNotificationStore.getState().initListeners(),
       useChannelsStore.getState().initListeners(),

@@ -17,7 +17,6 @@ import {
 import {
   WORKSPACE_CHANNELS,
   HOMUNCULUS_CHANNELS,
-  GAMIFICATION_CHANNELS,
   ACTIVITY_CHANNELS,
   CONFIG_CHANNELS,
   REGISTRY_SETTINGS_CHANNELS,
@@ -105,7 +104,6 @@ import type {
   HomunculusState,
   ActivityFeedItem,
   NotificationItem,
-  GamificationState,
   DocTreeEntry,
   DocTreeResponse,
   DocFileResponse,
@@ -264,7 +262,6 @@ export function registerHandlers(codeHandlerDeps?: {
     wrapHandler(notReadyStub(), WorkspaceReadReadmeSchema) as HandlerFn,
   )
   ipcMain.handle(HOMUNCULUS_CHANNELS.GET_STATE,   stub(HOMUNCULUS_CHANNELS.GET_STATE))
-  ipcMain.handle(GAMIFICATION_CHANNELS.GET_STATE, stub(GAMIFICATION_CHANNELS.GET_STATE))
   ipcMain.handle(
     ACTIVITY_CHANNELS.GET_FEED,
     wrapHandler(notReadyStub(), ActivityGetFeedSchema) as HandlerFn,
@@ -437,7 +434,6 @@ export interface AppState {
   workspaces: Map<string, Workspace>
   activityFeed: ActivityFeedItem[]
   notifications: NotificationItem[]
-  gamificationState: GamificationState
   homunculusState: HomunculusState | null
   /** The workspace registry (#0039): the one writer of `workspaces.json`. Replaces the startup `$HOME` scan. */
   registry: WorkspaceRegistry
@@ -724,12 +720,6 @@ export function buildRealHandlers(
 
     [HOMUNCULUS_CHANNELS.GET_STATE]: wrapHandler(async (_input: unknown) => {
       return appState.homunculusState
-    }) as HandlerFn,
-
-    // ─── Gamification ─────────────────────────────────────────────────────────
-
-    [GAMIFICATION_CHANNELS.GET_STATE]: wrapHandler(async (_input: unknown) => {
-      return appState.gamificationState
     }) as HandlerFn,
 
     // ─── Activity ─────────────────────────────────────────────────────────────

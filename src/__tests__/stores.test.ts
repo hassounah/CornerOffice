@@ -3,15 +3,13 @@ import { unwrapIpc, IpcError } from '@renderer/utils/ipc'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useActivityStore } from '@renderer/stores/activity-store'
 import { useHomunculusStore } from '@renderer/stores/homunculus-store'
-import { useGamificationStore } from '@renderer/stores/gamification-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useNotificationStore } from '@renderer/stores/notification-store'
 import type { Workspace } from '@main/types/workspace'
 import type { ActivityFeedItem } from '@main/types/events'
 import type { HomunculusState } from '@main/types/homunculus'
-import type { GamificationState } from '@main/types/gamification'
 import type { Settings } from '@main/services/stores'
-import type { NotificationItem } from '@main/types/gamification'
+import type { NotificationItem } from '@main/types/notification'
 
 // ---------------------------------------------------------------------------
 // Mock window.cornerOffice
@@ -28,7 +26,6 @@ const mockAPI = {
     discover: vi.fn(),
   },
   homunculus: { getState: vi.fn() },
-  gamification: { getState: vi.fn() },
   activity: { getFeed: vi.fn() },
   config: { get: vi.fn(), update: vi.fn() },
   hooks: { getStatus: vi.fn(), install: vi.fn(), remove: vi.fn() },
@@ -59,7 +56,6 @@ function resetAll() {
   useWorkspaceStore.setState({ workspaces: [], selectedSlug: null, loading: false, error: null })
   useActivityStore.setState({ items: [], loading: false, error: null })
   useHomunculusStore.setState({ state: null, loading: false, error: null })
-  useGamificationStore.setState({ velocity: null, streak: null, workspaceLevels: {}, loading: false, error: null })
   useSettingsStore.setState({ config: null, loading: false, error: null })
   useNotificationStore.setState({ items: [], bannerStack: [], loading: false, error: null })
 }
@@ -225,46 +221,6 @@ describe('useHomunculusStore', () => {
     const cleanup = useHomunculusStore.getState().initListeners()
     expect(mockOn).toHaveBeenCalledWith('homunculus:instinctAdded', expect.any(Function))
     expect(mockOn).toHaveBeenCalledWith('homunculus:evolved', expect.any(Function))
-    cleanup()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// gamification-store
-// ---------------------------------------------------------------------------
-
-describe('useGamificationStore', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    resetAll()
-  })
-
-  it('fetchState — populates velocity, streak, workspaceLevels on success', async () => {
-    const state: GamificationState = {
-      velocity: { current: 14, sparkline: Array(28).fill(0), trend: 'up' },
-      streak: { currentDays: 3, lastShipDate: '2024-01-15' },
-      workspaceLevels: { seraph: { xp: 500, level: 2 } },
-    }
-    mockAPI.gamification.getState.mockResolvedValue(ok(state))
-
-    await useGamificationStore.getState().fetchState()
-
-    expect(useGamificationStore.getState().velocity).toEqual(state.velocity)
-    expect(useGamificationStore.getState().streak).toEqual(state.streak)
-    expect(useGamificationStore.getState().workspaceLevels).toEqual(state.workspaceLevels)
-  })
-
-  it('fetchState — sets error on IPC error', async () => {
-    mockAPI.gamification.getState.mockResolvedValue(err('not ready'))
-
-    await useGamificationStore.getState().fetchState()
-
-    expect(useGamificationStore.getState().error).toBe('not ready')
-  })
-
-  it('initListeners — registers gamification:updated', () => {
-    const cleanup = useGamificationStore.getState().initListeners()
-    expect(mockOn).toHaveBeenCalledWith('gamification:updated', expect.any(Function))
     cleanup()
   })
 })

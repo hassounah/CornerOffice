@@ -39,8 +39,6 @@ export interface Workspace {
   shippedFeatures: ShippedFeature[];
   lastActivityTimestamp: string | null;  // ISO 8601
   weekShipCount: number;           // Features shipped this calendar week
-  level: TeamLevel;
-  xp: number;
   readmeContent: string | null;
 }
 
@@ -101,25 +99,4 @@ export interface FixCycleBreakdown {
   impl: number;
   reviewFixes: number;
   total: number;
-}
-
-export type TeamLevelName =
-  | 'Prototype'           // Level 1
-  | 'Alpha'               // Level 2
-  | 'Beta'                // Level 3
-  | 'Launched'            // Level 4
-  | 'Growing'             // Level 5
-  | 'Traction'            // Level 6
-  | 'Product-Market Fit'  // Level 7
-  | 'Scaling Up'          // Level 8
-  | 'Compounding'         // Level 9
-  | 'Scaling'             // Level 10
-  | 'Dominating'          // Level 20
-  ;
-
-export interface TeamLevel {
-  number: number;
-  name: TeamLevelName;
-  xpRequired: number;
-  xpCurrent: number;
 }

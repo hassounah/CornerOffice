@@ -696,7 +696,6 @@ describe('list', () => {
 describe('createStatePruner', () => {
   function fakeService(initial: Partial<StateCache>) {
     let cache = {
-      workspaceLevels: {},
       historyChecksums: {},
       lastKnownHistoryEntries: {},
       unacknowledgedAttentionEvents: {},
@@ -713,12 +712,12 @@ describe('createStatePruner', () => {
 
   it('removeId drops one id from each per-id map and never touches eventFileOffsets', () => {
     const service = fakeService({
-      workspaceLevels: { api: { xp: 1, level: 1 }, web: { xp: 2, level: 1 } },
+      lastKnownHistoryEntries: { api: [], web: [] },
       historyChecksums: { api: 'x' },
       unacknowledgedAttentionEvents: { web: 3 },
     })
     createStatePruner(service).removeId('api')
-    expect(service.getCache().workspaceLevels).toEqual({ web: { xp: 2, level: 1 } })
+    expect(service.getCache().lastKnownHistoryEntries).toEqual({ web: [] })
     expect(service.getCache().historyChecksums).toEqual({})
     expect(service.getCache().unacknowledgedAttentionEvents).toEqual({ web: 3 })
     expect(service.getCache().eventFileOffsets).toEqual({ '/events/a.jsonl': 5 })
@@ -726,16 +725,24 @@ describe('createStatePruner', () => {
   })
 
   it('removeId of an unknown id writes nothing', () => {
-    const service = fakeService({ workspaceLevels: { web: { xp: 2, level: 1 } } })
+    const service = fakeService({ historyChecksums: { web: 'h' } })
     createStatePruner(service).removeId('constructor')
     expect(service.updateField).not.toHaveBeenCalled()
   })
 
+  it('removeId and reconcile do not throw when the cache has no workspaceLevels key', () => {
+    const service = fakeService({})
+    expect(service.getCache()).not.toHaveProperty('workspaceLevels')
+    const pruner = createStatePruner(service)
+    expect(() => pruner.removeId('api')).not.toThrow()
+    expect(() => pruner.reconcile(new Set(['api']))).not.toThrow()
+  })
+
   it('reconcile keeps only registry ids and reports whether it changed anything', () => {
-    const service = fakeService({ workspaceLevels: { api: { xp: 1, level: 1 }, ghost: { xp: 1, level: 1 } }, lastKnownHistoryEntries: { ghost: [] } })
+    const service = fakeService({ historyChecksums: { api: 'a', ghost: 'g' }, lastKnownHistoryEntries: { ghost: [] } })
     const pruner2 = createStatePruner(service)
     expect(pruner2.reconcile(new Set(['api']))).toBe(true)
-    expect(service.getCache().workspaceLevels).toEqual({ api: { xp: 1, level: 1 } })
+    expect(service.getCache().historyChecksums).toEqual({ api: 'a' })
     expect(service.getCache().lastKnownHistoryEntries).toEqual({})
     service.updateField.mockClear()
     expect(pruner2.reconcile(new Set(['api']))).toBe(false)

@@ -54,8 +54,6 @@ export function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: { number: 1, name: 'Prototype', xpRequired: 100, xpCurrent: 0 },
-    xp: 0,
     readmeContent: null,
     ...overrides,
   }
@@ -67,11 +65,6 @@ export function makeAppState(workspaces: Workspace[] = []): AppState {
     workspaces: map,
     activityFeed: [],
     notifications: [],
-    gamificationState: {
-      velocity: { current: 0, trend: 'flat', sparkline: [] },
-      streak: { currentDays: 0, lastShipDate: null },
-      workspaceLevels: {},
-    },
     homunculusState: null,
     registry: {} as AppState['registry'],
     runtime: fakeRuntime(map),

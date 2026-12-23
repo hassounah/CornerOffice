@@ -342,7 +342,7 @@ export async function validatePath(raw: unknown, options: ValidatePathOptions = 
 // ---------------------------------------------------------------------------
 
 /** The `state.json` maps keyed by workspace id. */
-const STATE_ID_MAPS = ['workspaceLevels', 'historyChecksums', 'lastKnownHistoryEntries', 'unacknowledgedAttentionEvents'] as const
+const STATE_ID_MAPS = ['historyChecksums', 'lastKnownHistoryEntries', 'unacknowledgedAttentionEvents'] as const
 
 /** Removes workspace ids from `state.json`'s per-id maps. */
 export interface StatePruner {

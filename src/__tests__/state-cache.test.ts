@@ -35,9 +35,10 @@ describe('StateCacheService', () => {
       mockFs.existsSync = vi.fn().mockReturnValue(false)
       const state = svc.load()
       expect(state.version).toBe(1)
-      expect(state.velocity.current).toBe(0)
-      expect(state.streak.currentDays).toBe(0)
-      expect(state.velocity.sparkline).toHaveLength(28)
+      expect(state.historyChecksums).toEqual({})
+      expect(state).not.toHaveProperty('velocity')
+      expect(state).not.toHaveProperty('streak')
+      expect(state).not.toHaveProperty('workspaceLevels')
     })
 
     it('returns defaults on parse error', () => {
@@ -59,17 +60,14 @@ describe('StateCacheService', () => {
       const validState = {
         version: 99, // wrong version
         lastUpdated: new Date().toISOString(),
-        velocity: { current: 5, sparkline: defaultSparkline(), trend: 'up' },
-        streak: { currentDays: 3, lastShipDate: '2026-03-10' },
-        workspaceLevels: {},
-        historyChecksums: {},
+        historyChecksums: { a: 'x' },
         lastKnownHistoryEntries: {},
         eventFileOffsets: {},
         unacknowledgedAttentionEvents: {},
       }
       mockFs.readFileSync = vi.fn().mockReturnValue(JSON.stringify(validState))
       const state = svc.load()
-      expect(state.velocity.current).toBe(0) // reset to defaults
+      expect(state.historyChecksums).toEqual({}) // reset to defaults
     })
 
     it('returns parsed state on valid data', () => {
@@ -77,10 +75,7 @@ describe('StateCacheService', () => {
       const validState = {
         version: 1,
         lastUpdated: new Date().toISOString(),
-        velocity: { current: 3, sparkline: defaultSparkline(), trend: 'up' },
-        streak: { currentDays: 5, lastShipDate: '2026-03-10' },
-        workspaceLevels: { 'my-project': { xp: 1500, level: 3 } },
-        historyChecksums: {},
+        historyChecksums: { 'my-project': 'abc' },
         lastKnownHistoryEntries: {},
         eventFileOffsets: {},
         unacknowledgedAttentionEvents: {},
@@ -88,8 +83,66 @@ describe('StateCacheService', () => {
       }
       mockFs.readFileSync = vi.fn().mockReturnValue(JSON.stringify(validState))
       const state = svc.load()
-      expect(state.velocity.current).toBe(3)
-      expect(state.streak.currentDays).toBe(5)
+      expect(state.historyChecksums).toEqual({ 'my-project': 'abc' })
+    })
+
+    // The legacy gamification keys of a v1 file are stripped on load and leave the disk on the next write.
+    // pins removal of #0042, do not delete
+    describe('a state.json written before #0042', () => {
+      const legacyFile = (velocity: unknown = { current: 3, sparkline: defaultSparkline(), trend: 'up' }): Record<string, unknown> => ({
+        version: 1,
+        lastUpdated: '2026-01-01T00:00:00.000Z',
+        velocity,
+        streak: { currentDays: 5, lastShipDate: '2026-03-10' },
+        workspaceLevels: { 'my-project': { xp: 1500, level: 3 } },
+        historyChecksums: { 'my-project': 'abc' },
+        lastKnownHistoryEntries: { 'my-project': [{ shippedDate: '2026-03-10', name: 'f', contentHash: 'h' }] },
+        eventFileOffsets: { 'my-project': 42 },
+        unacknowledgedAttentionEvents: { 'my-project': 2 },
+        lastOsNotificationTimestamp: null,
+      })
+
+      it('keeps its maps, drops the legacy keys on load, and writes none of them back', () => {
+        mockFs.readFileSync = vi.fn().mockReturnValue(JSON.stringify(legacyFile()))
+        const state = svc.load()
+        expect(state.historyChecksums).toEqual({ 'my-project': 'abc' })
+        expect(state.eventFileOffsets).toEqual({ 'my-project': 42 })
+        expect(state.unacknowledgedAttentionEvents).toEqual({ 'my-project': 2 })
+        expect(state.lastKnownHistoryEntries).toEqual({ 'my-project': [{ shippedDate: '2026-03-10', name: 'f', contentHash: 'h' }] })
+        expect(state).not.toHaveProperty('velocity')
+        expect(state).not.toHaveProperty('streak')
+        expect(state).not.toHaveProperty('workspaceLevels')
+
+        svc.updateField('eventFileOffsets', { 'my-project': 99 })
+        svc.flush()
+        const written = JSON.parse(String(mockFs.writeFileSync.mock.calls.at(-1)?.[1])) as Record<string, unknown>
+        expect(written).not.toHaveProperty('velocity')
+        expect(written).not.toHaveProperty('streak')
+        expect(written).not.toHaveProperty('workspaceLevels')
+        expect(written).toMatchObject({
+          version: 1,
+          historyChecksums: { 'my-project': 'abc' },
+          lastKnownHistoryEntries: { 'my-project': [{ shippedDate: '2026-03-10', name: 'f', contentHash: 'h' }] },
+          eventFileOffsets: { 'my-project': 99 },
+          unacknowledgedAttentionEvents: { 'my-project': 2 },
+        })
+      })
+
+      it('still loads with its maps intact when the legacy sparkline has the wrong length', () => {
+        mockFs.readFileSync = vi.fn().mockReturnValue(
+          JSON.stringify(legacyFile({ current: 3, sparkline: defaultSparkline().slice(1), trend: 'up' })),
+        )
+        const state = svc.load()
+        expect(state.historyChecksums).toEqual({ 'my-project': 'abc' })
+        expect(state.unacknowledgedAttentionEvents).toEqual({ 'my-project': 2 })
+      })
+
+      it('falls back to defaults when a surviving map is malformed', () => {
+        mockFs.readFileSync = vi.fn().mockReturnValue(JSON.stringify({ ...legacyFile(), historyChecksums: 'oops' }))
+        const state = svc.load()
+        expect(state.historyChecksums).toEqual({})
+        expect(state.unacknowledgedAttentionEvents).toEqual({})
+      })
     })
   })
 
@@ -109,9 +162,6 @@ describe('StateCacheService', () => {
         JSON.stringify({
           version: 1,
           lastUpdated: new Date().toISOString(),
-          velocity: { current: 0, sparkline: defaultSparkline(), trend: 'flat' },
-          streak: { currentDays: 0, lastShipDate: null },
-          workspaceLevels: {},
           historyChecksums: {},
           lastKnownHistoryEntries: {},
           eventFileOffsets: {},
@@ -159,9 +209,6 @@ describe('StateCacheService', () => {
       const validState = {
         version: 1,
         lastUpdated: new Date().toISOString(),
-        velocity: { current: 0, sparkline: defaultSparkline(), trend: 'flat' },
-        streak: { currentDays: 0, lastShipDate: null },
-        workspaceLevels: {},
         historyChecksums: { 'workspace-a': 'hash1', 'workspace-b': 'hash2' },
         lastKnownHistoryEntries: {},
         eventFileOffsets: {},

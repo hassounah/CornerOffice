@@ -1,8 +1,7 @@
 import log from 'electron-log/main'
 import fs from 'fs'
 import path from 'path'
-import { ACTIVITY_CHANNELS, GAMIFICATION_CHANNELS, WORKSPACE_CHANNELS } from '../ipc/channels'
-import type { GamificationState } from '../types/gamification'
+import { ACTIVITY_CHANNELS, WORKSPACE_CHANNELS } from '../ipc/channels'
 import type { ActivityFeedItem, HookEvent, StateCache, Workspace } from '../types'
 import {
   attributeEventWorkspace,
@@ -21,7 +20,7 @@ import type { EventOwner, RegistryEntry } from './workspace-registry'
 // event-ingest.ts — turns hook event files into activity feed items, notifications and per-workspace state
 // (extracted from index.ts for #0039, TRD §3.6). The new rule: an event is attributed to a REGISTERED
 // workspace, or it is unattributed. An unattributed event (`workspace = '?' + key`) reaches the feed and
-// the notification history only; it never touches a workspace's unacknowledged counts, status or gamification.
+// the notification history only; it never touches a workspace's unacknowledged counts or status.
 // ---------------------------------------------------------------------------
 
 /** Own-property read of an id-keyed record: an id such as `constructor` must never resolve to a prototype member (Sec M5). */
@@ -35,7 +34,6 @@ export const UNATTRIBUTED_PREFIX = '?'
 export interface IngestAppState {
   workspaces: Map<string, Workspace>
   activityFeed: ActivityFeedItem[]
-  gamificationState: GamificationState
   channelDiscovery: { getSessions(): Parameters<typeof hostSessionIdsForWorkspace>[0] } | null
   sandboxManager: { getSandboxSessionIds(): ReadonlySet<string> } | null
 }
@@ -72,8 +70,6 @@ export interface EventIngestorDeps {
   send: (channel: string, payload: unknown) => void
   /** Recompute `ws.status` from the state cache (attention glow). */
   recomputeStatus: (ws: Workspace) => void
-  /** The shared gamification recompute (`recomputeGamification`). */
-  recomputeGamification: () => GamificationState
 }
 
 /** Build the ingest function. `ingestEvents(file)` reads new lines from `file` and routes each one. */
@@ -223,10 +219,7 @@ export function createEventIngestor(deps: EventIngestorDeps): (filePath: string)
       ...(source === 'sandbox' ? { source } : {}),
     })
 
-    // Ship events: the gamification overlay, then the shared recompute.
-    if (activityItem.type === 'feature_shipped') {
-      send('feature:shipped', activityItem)
-      send(GAMIFICATION_CHANNELS.UPDATED, deps.recomputeGamification())
-    }
+    // Ship events: the classic ShipMoment overlay and the activity store.
+    if (activityItem.type === 'feature_shipped') send('feature:shipped', activityItem)
   }
 }

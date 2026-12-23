@@ -8,8 +8,6 @@ export type {
   IdeationItem,
   ShippedFeature,
   FixCycleBreakdown,
-  TeamLevelName,
-  TeamLevel,
 } from './workspace'
 
 export type {
@@ -29,15 +27,7 @@ export type {
   ActivityType,
 } from './events'
 
-export type {
-  GamificationState,
-  VelocityData,
-  StreakData,
-  WorkspaceLevelEntry,
-  NotificationItem,
-} from './gamification'
-
-export { VELOCITY_WEIGHTS, LEVEL_THRESHOLDS } from './gamification'
+export type { NotificationItem } from './notification'
 
 export type {
   NotificationConfig,

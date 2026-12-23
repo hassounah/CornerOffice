@@ -145,9 +145,6 @@ vi.mock('../../../renderer/stores/workspace-store', () => ({
 vi.mock('../../../renderer/stores/activity-store', () => ({
   useActivityStore: Object.assign(vi.fn(), { getState: vi.fn(() => ({ initListeners: vi.fn(() => vi.fn()) })) }),
 }))
-vi.mock('../../../renderer/stores/gamification-store', () => ({
-  useGamificationStore: Object.assign(vi.fn(), { getState: vi.fn(() => ({ initListeners: vi.fn(() => vi.fn()) })) }),
-}))
 vi.mock('../../../renderer/stores/homunculus-store', () => ({
   useHomunculusStore: Object.assign(vi.fn(), { getState: vi.fn(() => ({ initListeners: vi.fn(() => vi.fn()) })) }),
 }))
@@ -192,7 +189,7 @@ vi.mock('../../../renderer/components/realm/OverlayBackdrop', () => ({
 vi.mock('../../../renderer/components/layout/WindowTitleBar', () => ({
   WindowTitleBar: () => <div data-testid="window-title-bar" />,
 }))
-vi.mock('../../../renderer/components/gamification/ShipMoment', () => ({
+vi.mock('../../../renderer/components/ship/ShipMoment', () => ({
   ShipMomentOverlay: () => null,
 }))
 
@@ -343,8 +340,6 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: { number: 1, name: 'Prototype', xpRequired: 0, xpCurrent: 0 },
-    xp: 0,
     readmeContent: null,
     ...overrides,
   }

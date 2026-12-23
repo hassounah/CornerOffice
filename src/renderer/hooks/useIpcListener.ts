@@ -7,7 +7,6 @@ const ALLOWED_CHANNELS = [
   'feature:shipped',
   'homunculus:instinctAdded',
   'homunculus:evolved',
-  'gamification:updated',
   'notification:new',
   'notification:clicked',
   'main:ready',

@@ -15,7 +15,7 @@ import { recordSessionStart } from './services/session-defaults'
 import type { SessionStart } from './services/session-defaults'
 import { registryStore, sandboxStore, sessionDefaultsStore, settingsStore } from './services/stores'
 import { createWorkspaceRegistry, buildEventIndex, createStatePruner } from './services/workspace-registry'
-import { createWorkspaceRuntime, recomputeGamification } from './services/workspace-runtime'
+import { createWorkspaceRuntime } from './services/workspace-runtime'
 import { createEventIngestor, readOwnNumber, UNATTRIBUTED_PREFIX } from './services/event-ingest'
 import { getStartupFlags, prepareConfig, startRegistry } from './services/startup-registry'
 import { stateCacheService } from './services/state-cache'
@@ -401,18 +401,8 @@ async function initialize(): Promise<void> {
   const parserService = new WorkspaceParserService()
   const docsParser = new DocsParserService()
 
-  // The runtime owns the Workspace objects in `appState`; it sees the live fields through this view.
-  const runtimeView = {
-    get workspaces() {
-      return appState.workspaces
-    },
-    get gamificationState() {
-      return appState.gamificationState
-    },
-    set gamificationState(value) {
-      appState.gamificationState = value
-    },
-  }
+  // Shared by appState and the workspace runtime: never reassign.
+  const workspaces = new Map<string, Workspace>()
 
   const registry = createWorkspaceRegistry({
     registryStore,
@@ -425,27 +415,17 @@ async function initialize(): Promise<void> {
   })
 
   const runtime = createWorkspaceRuntime({
-    appState: runtimeView,
+    appState: { workspaces },
     parser: parserService,
     docsParser,
     push: (channel, payload) => mainWindow?.webContents.send(channel, payload),
     unacknowledgedAttention: (id) => stateCacheService.unacknowledgedCount(id),
-    onGamification: (state) => {
-      stateCacheService.updateField('velocity', state.velocity)
-      stateCacheService.updateField('streak', state.streak)
-      stateCacheService.updateField('workspaceLevels', state.workspaceLevels)
-    },
   })
 
   const appState: AppState = {
-    workspaces: new Map(),
+    workspaces,
     activityFeed: [],
     notifications: [],
-    gamificationState: {
-      velocity: stateCache.velocity,
-      streak: stateCache.streak,
-      workspaceLevels: stateCache.workspaceLevels,
-    },
     homunculusState: null,
     registry,
     runtime,
@@ -469,9 +449,6 @@ async function initialize(): Promise<void> {
   // ── Phase 7: Parse homunculus ─────────────────────────────────────────────
   const homunculusDir = path.join(claudeHome(), 'homunculus')
   appState.homunculusState = homunculusParserService.parseAll(homunculusDir)
-
-  // ── Phase 8: Recompute gamification from live filesystem data ─────────────
-  // The runtime recomputes it (and persists it through `onGamification`) as each workspace's availability settles.
 
   // ── Phase 9: Start file watchers ──────────────────────────────────────────
   // Forward reference — ingestEvents is defined in Phase 10 but called
@@ -681,13 +658,6 @@ async function initialize(): Promise<void> {
     send: (channel, payload) => mainWindow?.webContents.send(channel, payload),
     recomputeStatus: (ws) => {
       ws.status = computeWorkspaceStatus(ws, stateCacheService.getCache())
-    },
-    recomputeGamification: () => {
-      const state = recomputeGamification(runtimeView)
-      stateCacheService.updateField('velocity', state.velocity)
-      stateCacheService.updateField('streak', state.streak)
-      stateCacheService.updateField('workspaceLevels', state.workspaceLevels)
-      return state
     },
   })
 

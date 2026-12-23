@@ -1,4 +1,4 @@
-import type { NotificationItem } from '@main/types/gamification'
+import type { NotificationItem } from '@main/types/notification'
 
 // ---------------------------------------------------------------------------
 // notification-target.ts — whether an in-app notification can be opened. The

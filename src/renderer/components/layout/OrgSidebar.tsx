@@ -121,11 +121,6 @@ function WorkspaceRow({ workspace, isSelected, onSelect, compact, action, menuOp
           {badge && (
             <span className="block text-[11px] text-co-status-attention truncate mt-0.5">{badge}</span>
           )}
-          {!badge && workspace.level && !compact && (
-            <span className="block text-[11px] text-co-text-muted truncate mt-0.5">
-              Lv {workspace.level.number}
-            </span>
-          )}
         </span>
 
         {workspace.activePipelines.length > 0 && workspace.activePipelines.map((pipeline) => (

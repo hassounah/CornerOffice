@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   WORKSPACE_CHANNELS,
   HOMUNCULUS_CHANNELS,
-  GAMIFICATION_CHANNELS,
   ACTIVITY_CHANNELS,
   CONFIG_CHANNELS,
   NOTIFICATION_CHANNELS,
@@ -41,11 +40,6 @@ describe('IPC channel constants', () => {
     expect(HOMUNCULUS_CHANNELS.EVOLVED).toBe('homunculus:evolved')
   })
 
-  it('gamification channels are correct', () => {
-    expect(GAMIFICATION_CHANNELS.GET_STATE).toBe('gamification:getState')
-    expect(GAMIFICATION_CHANNELS.UPDATED).toBe('gamification:updated')
-  })
-
   it('activity channels are correct', () => {
     expect(ACTIVITY_CHANNELS.GET_FEED).toBe('activity:getFeed')
     expect(ACTIVITY_CHANNELS.NEW_ITEM).toBe('activity:newItem')
@@ -62,8 +56,8 @@ describe('IPC channel constants', () => {
     expect(NOTIFICATION_CHANNELS.NEW).toBe('notification:new')
   })
 
-  it('push channels list has exactly 22 entries', () => {
-    expect(PUSH_CHANNELS).toHaveLength(22)
+  it('push channels list has exactly 21 entries', () => {
+    expect(PUSH_CHANNELS).toHaveLength(21)
   })
 
   it('push channels include the registry pushes, and they match the preload whitelist', () => {

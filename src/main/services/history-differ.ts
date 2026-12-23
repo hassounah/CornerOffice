@@ -77,7 +77,7 @@ export class HistoryDifferService {
    * Diff new entries against stored state for a workspace.
    *
    * - New entries (composite id not in stored): returned as newEntries → caller emits feature:shipped
-   * - Disappeared entries (rename/edit): returned as removedKeys → caller adjusts XP, no ship event
+   * - Disappeared entries (rename/edit): returned as removedKeys → removed entries: no ship event
    * - Stored state is updated to reflect the new reality.
    */
   diff(workspaceSlug: string, newEntries: ShippedFeature[]): DiffResult {

@@ -4,7 +4,6 @@ import { useActivityStore } from '@renderer/stores/activity-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useNotificationStore } from '@renderer/stores/notification-store'
-import { useGamificationStore } from '@renderer/stores/gamification-store'
 import { useTerminalStore } from '@renderer/stores/terminal-store'
 import type { ActivityFeedItem } from '@main/types/events'
 import type { Workspace } from '@main/types/workspace'
@@ -22,7 +21,6 @@ const mockOff = vi.fn()
 const mockAPI = {
   workspace: { getAll: vi.fn(), getDetail: vi.fn(), updateConfig: vi.fn(), discover: vi.fn() },
   homunculus: { getState: vi.fn() },
-  gamification: { getState: vi.fn() },
   activity: { getFeed: vi.fn() },
   config: { get: vi.fn(), update: vi.fn() },
   hooks: { getStatus: vi.fn(), install: vi.fn(), remove: vi.fn() },
@@ -69,8 +67,6 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     shippedFeatures: [],
     lastActivityTimestamp: null,
     weekShipCount: 0,
-    level: { number: 1, name: 'Prototype' as const, xpRequired: 0, xpCurrent: 0 },
-    xp: 0,
     readmeContent: null,
     ...overrides,
   }
@@ -105,7 +101,6 @@ function resetAll() {
   useActivityStore.setState({ items: [], loading: false, error: null })
   useSettingsStore.setState({ config: null, loading: false, error: null })
   useNotificationStore.setState({ items: [], bannerStack: [], loading: false, error: null })
-  useGamificationStore.setState({ velocity: null, streak: null, workspaceLevels: {}, loading: false, error: null })
   useTerminalStore.setState({ sessions: {}, overlayVisible: {}, spawnError: {} })
   useRealmStore.setState({
     primaryOverlay: null,

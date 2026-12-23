@@ -15,7 +15,6 @@ import type {
 import { useActivityStore } from './activity-store'
 import { useWorkspaceStore } from './workspace-store'
 import { useNotificationStore } from './notification-store'
-import { useGamificationStore } from './gamification-store'
 import { useSettingsStore } from './settings-store'
 import { useTerminalStore } from './terminal-store'
 
@@ -486,12 +485,6 @@ export const useRealmStore = create<RealmStoreState>((set, get) => ({
       // No-op: notification bell ring is handled by RealmShell component subscription
     })
 
-    // Subscribe to gamification store
-    const unsubGamification = useGamificationStore.subscribe(() => {
-      if (!isActive()) return
-      // Future: gamification-driven special character events
-    })
-
     // Deferred initial recalculate — wait until upstream stores have state
     const attemptInitialRecalculate = () => {
       if (!isActive()) return
@@ -539,7 +532,6 @@ export const useRealmStore = create<RealmStoreState>((set, get) => ({
       unsubWorkspace()
       unsubTerminal()
       unsubNotification()
-      unsubGamification()
       clearInterval(agingInterval)
     }
   },

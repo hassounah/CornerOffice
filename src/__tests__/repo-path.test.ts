@@ -27,7 +27,6 @@ function makeAppState(workspaces: Record<string, string>): AppState {
     workspaces: map,
     activityFeed: [],
     notifications: [],
-    gamificationState: {} as unknown as AppState['gamificationState'],
     homunculusState: null,
     registry: {} as unknown as AppState['registry'],
     runtime: fakeRuntime(map),

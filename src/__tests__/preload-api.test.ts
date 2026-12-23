@@ -35,8 +35,8 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('ALLOWED_PUSH_CHANNELS', () => {
-  it('has exactly 22 entries', () => {
-    expect(ALLOWED_PUSH_CHANNELS).toHaveLength(22)
+  it('has exactly 21 entries', () => {
+    expect(ALLOWED_PUSH_CHANNELS).toHaveLength(21)
   })
 
   it('contains all expected channel names', () => {
@@ -50,7 +50,6 @@ describe('ALLOWED_PUSH_CHANNELS', () => {
       'feature:shipped',
       'homunculus:instinctAdded',
       'homunculus:evolved',
-      'gamification:updated',
       'notification:new',
       'notification:clicked',
       'main:ready',
@@ -281,10 +280,12 @@ describe('api invoke methods', () => {
     expect(mockInvoke).toHaveBeenCalledWith('homunculus:getState')
   })
 
-  it('gamification.getState calls gamification:getState', async () => {
-    mockInvoke.mockResolvedValueOnce({})
-    await api.gamification.getState()
-    expect(mockInvoke).toHaveBeenCalledWith('gamification:getState')
+  // The gamification IPC surface is gone and must not come back unnoticed.
+  // pins removal of #0042, do not delete
+  it('has no gamification namespace', () => {
+    expect('homunculus' in api).toBe(true)
+    expect(typeof api.homunculus.getState).toBe('function')
+    expect('gamification' in api).toBe(false)
   })
 
   it('config.get calls config:get', async () => {

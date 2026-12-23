@@ -117,9 +117,6 @@ export interface NotificationConfig {
 export interface StateCache {
   version: number;                 // number, not literal 1 (review finding BE-12)
   lastUpdated: string;             // ISO 8601
-  velocity: import('./gamification').VelocityData;
-  streak: import('./gamification').StreakData;
-  workspaceLevels: Record<string, { xp: number; level: number }>;
   historyChecksums: Record<string, string>;              // workspace slug -> MD5 of history.md
   lastKnownHistoryEntries: Record<string, HistoryEntryKey[]>; // workspace slug -> composite keys
   eventFileOffsets: Record<string, number>;              // workspace slug -> byte offset (review finding BE-1)

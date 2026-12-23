@@ -8,7 +8,6 @@ vi.mock('electron-log/main', () => ({ default: { info: vi.fn(), warn: vi.fn(), e
 import { DocsParserService } from '@main/services/docs-parser'
 import { WorkspaceParserService } from '@main/services/workspace-parser'
 import { createWorkspaceRuntime, type RuntimeAppState } from '@main/services/workspace-runtime'
-import type { GamificationState } from '@main/types/gamification'
 import { makeEntry, makeRuntimeSandbox, type RuntimeSandbox } from './helpers/runtime-fixture'
 
 // Real filesystem, real realpath/stat (no RuntimeFs stub).
@@ -16,10 +15,7 @@ import { makeEntry, makeRuntimeSandbox, type RuntimeSandbox } from './helpers/ru
 let sandbox: RuntimeSandbox
 
 function realRuntime(): { runtime: ReturnType<typeof createWorkspaceRuntime>; state: RuntimeAppState } {
-  const state: RuntimeAppState = {
-    workspaces: new Map(),
-    gamificationState: { velocity: {}, streak: {}, workspaceLevels: {} } as unknown as GamificationState,
-  }
+  const state: RuntimeAppState = { workspaces: new Map() }
   const runtime = createWorkspaceRuntime({
     appState: state,
     parser: new WorkspaceParserService(),
@@ -211,7 +207,7 @@ describe('workspace runtime — real filesystem', () => {
     })
 
     it('the docs watch is confirmed after it starts: a root re-pointed at an app folder in between is decided again', async () => {
-      const state: RuntimeAppState = { workspaces: new Map(), gamificationState: { velocity: {}, streak: {}, workspaceLevels: {} } as unknown as GamificationState }
+      const state: RuntimeAppState = { workspaces: new Map() }
       const dir = sandbox.mkWorkspace('proj')
       const docs = path.join(dir, 'docs')
       fs.mkdirSync(docs)

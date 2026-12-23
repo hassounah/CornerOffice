@@ -47,15 +47,6 @@ export const HOMUNCULUS_CHANNELS = {
 } as const
 
 // ---------------------------------------------------------------------------
-// Gamification
-// ---------------------------------------------------------------------------
-export const GAMIFICATION_CHANNELS = {
-  GET_STATE: 'gamification:getState',
-  // Push channel
-  UPDATED: 'gamification:updated',
-} as const
-
-// ---------------------------------------------------------------------------
 // Activity
 // ---------------------------------------------------------------------------
 export const ACTIVITY_CHANNELS = {
@@ -228,9 +219,8 @@ export const PUSH_CHANNELS = [
   NOTIFICATION_CHANNELS.CLICKED,
   HOMUNCULUS_CHANNELS.INSTINCT_ADDED,
   HOMUNCULUS_CHANNELS.EVOLVED,
-  GAMIFICATION_CHANNELS.UPDATED,
   MAIN_CHANNELS.READY,
-  // feature:shipped is a synthetic push from the gamification service
+  // feature:shipped is pushed by event-ingest when a feature_shipped event arrives
   'feature:shipped',
   CHANNEL_IPC.SESSION_UPDATED,
   CHANNEL_IPC.MESSAGE_ADDED,

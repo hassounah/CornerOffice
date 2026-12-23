@@ -23,7 +23,6 @@ import { createWorkspaceRuntime } from '../main/services/workspace-runtime'
 import type { WorkspaceRegistry, RegistryEntry } from '../main/services/workspace-registry'
 import type { DocsParserService } from '../main/services/docs-parser'
 import type { WorkspaceParserService } from '../main/services/workspace-parser'
-import type { GamificationState } from '../main/types/gamification'
 import type { Workspace } from '../main/types/workspace'
 
 let home: string
@@ -205,10 +204,9 @@ describe('startRegistry', () => {
   it('READY is not blocked: with a hung stat the entries are still `checking` stubs when startup returns', async () => {
     vi.useFakeTimers()
     const hang = (): Promise<never> => new Promise(() => undefined)
-    const appState: { workspaces: Map<string, Workspace>; gamificationState: GamificationState } = {
+    const appState: { workspaces: Map<string, Workspace> } = {
       workspaces: new Map(),
-      gamificationState: { velocity: [], streak: { currentDays: 0, lastShipDate: null }, workspaceLevels: {} },
-    } as never
+    }
     const runtime = createWorkspaceRuntime({
       appState,
       parser: {} as WorkspaceParserService,

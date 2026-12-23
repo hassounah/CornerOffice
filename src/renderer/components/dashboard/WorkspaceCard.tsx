@@ -42,7 +42,6 @@ export function WorkspaceCard({ workspace: ws }: WorkspaceCardProps): React.Reac
         <span className="text-[13px] font-medium text-co-text-primary truncate flex-1">{ws.displayName}</span>
         {badgeNode}
         <UnmergedDot slug={ws.slug} focusable={false} />
-        <span className="text-[11px] text-co-text-muted shrink-0 tabular-nums">Lv {ws.level.number}</span>
         {ws.activePipelines.map((pipeline) => (
           <PipelineTypeBadge key={pipeline.slug} type={pipeline.pipelineType} />
         ))}
@@ -69,9 +68,6 @@ export function WorkspaceCard({ workspace: ws }: WorkspaceCardProps): React.Reac
         </span>
         {badgeNode}
         <UnmergedDot slug={ws.slug} focusable={false} />
-        <span className="text-[11px] text-co-text-muted tabular-nums font-medium">
-          Lv {ws.level.number}
-        </span>
       </div>
 
       {/* Active pipeline section */}

@@ -36,7 +36,7 @@ Object.defineProperty(window, 'cornerOffice', {
 // Component import (after mocks)
 // ---------------------------------------------------------------------------
 
-import { ShipMomentOverlay } from '../../../renderer/components/gamification/ShipMoment'
+import { ShipMomentOverlay } from '../../../renderer/components/ship/ShipMoment'
 import type { ActivityFeedItem } from '@main/types/events'
 
 // ---------------------------------------------------------------------------

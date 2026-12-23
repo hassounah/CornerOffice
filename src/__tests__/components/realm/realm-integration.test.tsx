@@ -118,7 +118,7 @@ vi.mock('../../../renderer/components/layout/WindowTitleBar', () => ({
 }))
 
 // Mock ShipMomentOverlay to track realm suppression
-vi.mock('../../../renderer/components/gamification/ShipMoment', () => ({
+vi.mock('../../../renderer/components/ship/ShipMoment', () => ({
   ShipMomentOverlay: () => {
     const realmEnabled = mockShipMomentState.realmEnabled
     const style = mockShipMomentState.shipMomentStyle
@@ -140,7 +140,7 @@ global.ResizeObserver = class {
 import { RealmShell } from '../../../renderer/components/realm/RealmShell'
 import { useDocViewerStore } from '../../../renderer/stores/docviewer-store'
 import { useGuardDialogStore } from '../../../renderer/hooks/useUnsavedGuard'
-import { ShipMomentOverlay } from '../../../renderer/components/gamification/ShipMoment'
+import { ShipMomentOverlay } from '../../../renderer/components/ship/ShipMoment'
 import { useSandboxStore } from '../../../renderer/stores/sandbox-store'
 
 // ---------------------------------------------------------------------------

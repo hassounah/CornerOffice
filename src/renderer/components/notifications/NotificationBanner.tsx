@@ -1,5 +1,5 @@
 import React from 'react'
-import type { NotificationItem } from '@main/types/gamification'
+import type { NotificationItem } from '@main/types/notification'
 import { SandboxTag } from '../sandbox/SandboxTag'
 import { isSandboxSource } from '../../utils/provenance'
 import { hasOpenTarget } from '../../utils/notification-target'
