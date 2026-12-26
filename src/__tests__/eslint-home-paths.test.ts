@@ -97,7 +97,10 @@ describe('CDP flag guard', () => {
   it('Makefile and scripts contain neither flag', () => {
     const files = [path.join(projectRoot, 'Makefile')]
     const scriptsDir = path.join(projectRoot, 'scripts')
-    for (const name of fs.readdirSync(scriptsDir)) files.push(path.join(scriptsDir, name))
+    for (const name of fs.readdirSync(scriptsDir, { recursive: true, encoding: 'utf8' })) {
+      const file = path.join(scriptsDir, name)
+      if (fs.statSync(file).isFile()) files.push(file)
+    }
     for (const file of files) {
       const text = fs.readFileSync(file, 'utf8')
       expect(text, file).not.toMatch(/remote-allow-origins|remote-debugging-address/)
