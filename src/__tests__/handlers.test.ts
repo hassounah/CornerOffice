@@ -33,6 +33,7 @@ const mockDetector = vi.hoisted(() => ({
   uninstallHooks: vi.fn(),
   getStatus: vi.fn().mockResolvedValue({ installed: false, meetsMinimumVersion: false, eventsEnabled: false }),
   getCodexStatus: vi.fn().mockResolvedValue({ installed: false, meetsMinimumVersion: false, eventsEnabled: false }),
+  getPiStatus: vi.fn().mockResolvedValue({ installed: false, meetsMinimumVersion: false, eventsEnabled: false }),
 }))
 vi.mock('../main/services/plugin-detector', () => ({ pluginDetectorService: mockDetector }))
 
@@ -563,7 +564,7 @@ describe('plugin:getStatus (one status per agent)', () => {
 
     const handler = getHandler('plugin:getStatus')
     const result = await handler(fakeEvent, undefined) as IpcResponse<Record<string, PluginStatus>>
-    expect(result.data).toEqual({ claude, codex })
+    expect(result.data).toEqual({ claude, codex, pi: NOT_INSTALLED })
   })
 
   it('reports "not installed" for an agent without a plugin handler', async () => {
@@ -714,7 +715,7 @@ describe('agents:getHostAvailability', () => {
   it('returns found or not-found for every registered agent', async () => {
     const result = await getHandler('agents:getHostAvailability')(fakeEvent, {}) as IpcResponse<Record<string, string>>
     expect(result.error).toBeNull()
-    expect(Object.keys(result.data!).sort()).toEqual(['claude', 'codex'])
+    expect(Object.keys(result.data!).sort()).toEqual(['claude', 'codex', 'pi'])
     for (const state of Object.values(result.data!)) expect(state).toMatch(/^(found|not-found|found-in-writable-root:.+)$/)
   })
 

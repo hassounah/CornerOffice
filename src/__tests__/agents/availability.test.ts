@@ -54,6 +54,12 @@ describe('isOnHostPath', () => {
     expect(isOnHostPath('codex', { pathEnv: '', home })).toBe(true)
   })
 
+  it('finds pi in ~/.local/bin, where its installer puts the launcher', () => {
+    const home = mkTmp()
+    writeBinary(path.join(home, '.local/bin'), 'pi', 0o755)
+    expect(isOnHostPath('pi', { pathEnv: '', home })).toBe(true)
+  })
+
   it('reports a miss when the binary is nowhere', () => {
     expect(isOnHostPath('definitely-not-installed-co', { pathEnv: mkTmp(), home: mkTmp() })).toBe(false)
   })

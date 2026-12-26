@@ -46,7 +46,7 @@ import {
 import { planMounts, docsRootWtTarget } from './sandbox-spec'
 import { assertNoSymlinkOnPath } from './safe-fs'
 import type { PlanMountsFacts, DocsRootFacts, OldMount, ParsedInspect } from './sandbox-spec'
-import { AGENT_IDS, LEGACY_AGENT_ID, getDescriptor } from '../agents/descriptors'
+import { AGENT_IDS, LEGACY_AGENT_ID, getDescriptor, sandboxAgents } from '../agents/descriptors'
 import type { AgentId } from '../agents/descriptors'
 import type { AgentConfigResult, AgentHandler, AgentMountSpec, QuarantineOutcome, SandboxCtx } from '../agents/handler'
 import { getHandler } from '../agents/registry'
@@ -1491,7 +1491,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     } catch (err) {
       if (!(err instanceof DockerError)) throw err
       log.warn(`[sandbox-manager] docker ps failed during delete for ${slug}: ${describeDockerError(err)}`)
-      return AGENT_IDS.map((id) => containerName(slug, id))
+      return sandboxAgents().map((d) => containerName(slug, d.id))
     }
   }
 

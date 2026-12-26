@@ -262,6 +262,7 @@ describe('agent-named dialogs and prompts (#0037 D11, UX-M5)', () => {
     expect(deleteConfirmCopy()).toBe(
       'Deletes the sandbox worktree and its Claude Code and Codex containers. Your Codex sign-in stays on this computer.',
     )
+    expect(deleteConfirmCopy()).not.toContain('Pi')
   })
 
   it('imageUpdatedForAgentCopy is a one-time rebuild line', () => {

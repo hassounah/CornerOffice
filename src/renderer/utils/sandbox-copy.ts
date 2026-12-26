@@ -1,6 +1,6 @@
 import { tokenizeNameToText } from './name-safety'
 import { TRUST_PROMPT_COPY } from '@main/agents/claude/descriptor'
-import { AGENT_DESCRIPTORS, LEGACY_AGENT_ID } from '@main/agents/descriptors'
+import { AGENT_DESCRIPTORS, LEGACY_AGENT_ID, sandboxAgents } from '@main/agents/descriptors'
 import type { ReadinessCopy } from '@main/agents/types'
 import type {
   DockerState,
@@ -260,8 +260,8 @@ export function recreateTitle(creating: boolean, agentId?: string): string {
 
 /** The Delete confirm's lead line: it removes every agent's container for the workspace, and says what stays (UX-M5). */
 export function deleteConfirmCopy(): string {
-  const names = AGENT_DESCRIPTORS.map((d) => d.displayName)
-  const others = AGENT_DESCRIPTORS.filter((d) => d.id !== LEGACY_AGENT_ID).map((d) => d.displayName)
+  const names = sandboxAgents().map((d) => d.displayName)
+  const others = sandboxAgents().filter((d) => d.id !== LEGACY_AGENT_ID).map((d) => d.displayName)
   const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]
   const signIn = others.length > 0 ? ` Your ${others.join(' and ')} sign-in stays on this computer.` : ''
   return `Deletes the sandbox worktree and its ${list} containers.${signIn}`

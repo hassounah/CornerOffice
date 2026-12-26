@@ -469,6 +469,11 @@ describe('Toolchains section', () => {
     expect(api.updateSettings).not.toHaveBeenCalled()
   })
 
+  it('lists no Pi row while Pi has no sandbox half', () => {
+    render(<SandboxSettingsPanel />)
+    expect(screen.queryByRole('checkbox', { name: /^Pi\b/ })).toBeNull()
+  })
+
   it('has no native disabled input anywhere in the panel', () => {
     render(<SandboxSettingsPanel />)
     expect(document.querySelectorAll('input:disabled, button:disabled')).toHaveLength(0)

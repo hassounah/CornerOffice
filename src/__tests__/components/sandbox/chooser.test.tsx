@@ -2139,3 +2139,48 @@ describe('StartSessionChooser — build prompt for an agent the image predates (
     expect(screen.queryByText(/was updated to include/)).toBeNull()
   })
 })
+
+describe('StartSessionChooser — Pi (Phase A, host only)', () => {
+  const PI_HOST = { choice: { agentId: 'pi', location: 'host', hostPermissionMode: 'default', sandboxPermissionMode: 'skip', networkMode: 'allowlist' } as SessionChoice, source: 'last' as const }
+  const PI_SANDBOX = { choice: { ...PI_HOST.choice, location: 'sandbox' } as SessionChoice, source: 'last' as const }
+
+  it('offers three agents, with Pi among them', () => {
+    renderChooser({ agents: AGENT_DESCRIPTORS })
+    const group = screen.getByRole('radiogroup', { name: 'Agent' })
+    expect(within(group).getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual(
+      expect.arrayContaining(['Claude Code', 'Codex', 'Pi']),
+    )
+    expect(within(group).getAllByRole('radio')).toHaveLength(3)
+  })
+
+  it('on the host, shows "No approvals" as a fact (no radio group), the first-run note and "Will start"', () => {
+    renderChooser({ agents: AGENT_DESCRIPTORS, initial: PI_HOST })
+    expect(screen.queryByRole('radiogroup', { name: 'Permissions' })).toBeNull()
+    expect(screen.getByTestId('permission-static')).toHaveTextContent('No approvals')
+    expect(screen.getByText(/Pi has no approval prompts: it runs tools without asking\. It asks whether to trust/)).toBeInTheDocument()
+    expect(screen.getByTestId('will-start')).toHaveTextContent('Will start: Pi · Host · No approvals')
+  })
+
+  it('says Pi is not in the sandbox yet when Sandbox is picked', async () => {
+    renderChooser({ agents: AGENT_DESCRIPTORS, initial: PI_HOST })
+    await userEvent.click(radio('Sandbox'))
+    expect(radio('Host')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText("Pi isn't available in the sandbox yet.")).toBeInTheDocument()
+  })
+
+  it('a remembered Pi + Sandbox falls back to Host, and the notice says so (M-6)', async () => {
+    getDefaults.mockResolvedValue(ok({ choice: PI_SANDBOX.choice, source: 'last' }))
+    useSandboxStore.setState({ status: {}, environment: null })
+    api.getStatus.mockResolvedValue(ok(status()))
+    render(<StartSessionChooser slug="ws" agents={AGENT_DESCRIPTORS} onClose={vi.fn()} />)
+    await screen.findByTestId('notices')
+    expect(screen.getByTestId('notices')).toHaveTextContent("Pi doesn't run in the sandbox yet, so Host is selected.")
+    expect(radio('Host')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText("Pi isn't available in the sandbox yet.")).toBeInTheDocument()
+  })
+
+  it('has no axe violations', async () => {
+    const { container } = renderChooser({ agents: AGENT_DESCRIPTORS, initial: PI_HOST })
+    await expectNoAxeViolations(container)
+  })
+})
