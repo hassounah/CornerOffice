@@ -26,7 +26,7 @@ and each one needs a human, or a security review, to say yes.
 3. New secret env keys the agent needs: add them to `ENV_DENYLIST` in `src/main/services/env-policy.ts`, then list them in the handler's `host.envAllow`. `NODE_OPTIONS`, `LD_PRELOAD` and `ELECTRON_*` can never be re-admitted.
 4. New hook names the agent emits: extend the hook enum in `event-parser`.
 5. New network endpoints for the sandbox: add the hosts to `DEFAULT_ALLOWLIST`.
-6. A sandbox handler needs a pinned, verified install: its `ARG`s and install step in the `Dockerfile`, and its build-arg pins as one entry in `INSTALL_PINS` in `sandbox-image.ts` (`buildArgv` validates and passes them generically, and the build hash covers them). The image's agent list (`IMAGE_AGENTS`) follows the registry on its own.
+6. A sandbox handler needs an install step in the `Dockerfile`. Agents install the latest version at build time; nothing is pinned. The image's agent list (`IMAGE_AGENTS`) follows the registry on its own.
 7. Update the expected derived hidden-segment allowlist in `src/__tests__/sandbox-paths.test.ts` (the `hiddenHomeSegments()` assertion; a security review reads that diff), and run `pnpm vitest run src/__tests__/sandbox-phase-a-golden.test.ts`: the golden fixture for Claude must not change.
 8. Run `pnpm vitest run src/__tests__/agents/contract.test.ts`, then add agent-specific tests.
 
@@ -51,4 +51,4 @@ Codex is the smallest real agent, and the one to copy first. An agent starts hos
 - `codex/guard.ts`: the host's Codex loads some files the sandbox could plant, so a sweep moves new ones into `codex-quarantine` after every confirmed stop (`prepare` opens a persisted baseline, `afterStop` closes it).
 - `codex/handler.ts`: `mounts` (read-write home, read-only overlays and every pre-existing guarded file), `launch` (the sqlite home env, no daemon, no approvals: the container is the boundary), `cleanup` (never follows a link, keeps the quarantine) and `afterStop`.
 - Isolation: a Codex container gets nothing of `~/.claude` except the shared `homunculus` subtree (a neutral mount, only when it is a real directory), and a Claude container gets nothing of `~/.codex`. The contract test checks this for every agent.
-- Also: the pinned install in the Dockerfile and `sandbox-image.ts`, and the agent's hosts in `DEFAULT_ALLOWLIST` (`api.openai.com`, `chatgpt.com`, `auth.openai.com`).
+- Also: the latest-at-build install in the Dockerfile, and the agent's hosts in `DEFAULT_ALLOWLIST` (`api.openai.com`, `chatgpt.com`, `auth.openai.com`).
