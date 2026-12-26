@@ -1,12 +1,29 @@
 import fs from 'fs'
 import path from 'path'
-import log from 'electron-log/main'
 import { parse, stringify } from 'smol-toml'
 import type { AgentConfigResult, AgentReadiness } from '../handler'
 import type { SandboxPaths } from '../../services/sandbox-paths'
 import { MAX_FILE_SIZE, readRegularFileCappedSync } from '../../services/safe-fs'
 import { coHomeDisplay } from '../../services/app-home'
+import {
+  couldNotCreate,
+  ensureDir,
+  ensureFile,
+  entryState,
+  findHostSocket as findSocketInHome,
+  homeIsCaseInsensitive,
+  homeIsRealDir,
+  invalid,
+  preexistingNameSetFiles,
+  problemDetail,
+  verifyMountSources,
+  writeOwnedFile,
+  type Kind,
+} from '../home-mount'
 import { CODEX_DESCRIPTOR } from './descriptor'
+
+// Re-exported: `codex/guard.ts` imports it from here.
+export { writeOwnedFile }
 
 // ---------------------------------------------------------------------------
 // codex/sandbox-config.ts — what Codex in the sandbox is given of `~/.codex`
@@ -58,94 +75,10 @@ const PUSH_GUARD_RULES = [
   '',
 ].join('\n')
 
-const SOCKET_WALK_MAX_DEPTH = 2
-const SOCKET_WALK_MAX_ENTRIES = 5_000
 /** Top-level entries of `H` the socket walk does not look into: shadowed (`app-server-daemon`, `log`) or session data. */
 export const SOCKET_WALK_SKIP = new Set<string>(['sessions', 'archived_sessions', ...CODEX_SHADOWS.map((shadow) => shadow.name)])
 
-// `fs.constants` is read inside the functions, never at import: several suites mock `fs` and import the registry.
-
-type Kind = 'file' | 'dir'
-type EntryState = 'ok' | 'missing' | 'symlink' | 'wrong-type'
-
-function invalid(detail: string): Extract<AgentConfigResult, { ok: false }> {
-  return { ok: false, detail }
-}
-
-/** lstat only: a symlink is never followed and never counts as the right type. */
-function entryState(p: string, kind: Kind): EntryState {
-  let stat: fs.Stats
-  try {
-    stat = fs.lstatSync(p)
-  } catch {
-    return 'missing'
-  }
-  if (stat.isSymbolicLink()) return 'symlink'
-  return (kind === 'dir' ? stat.isDirectory() : stat.isFile()) ? 'ok' : 'wrong-type'
-}
-
-/** SM-1: the copy for a mounted or precreated entry that is a symlink or the wrong type. `where` is how the user sees the path. */
-function problemDetail(where: string, state: Exclude<EntryState, 'ok' | 'missing'>, kind: Kind): string {
-  if (state === 'symlink') return `${where} is a symbolic link. Replace it with a real file or folder, then Start again.`
-  return `${where} ${kind === 'dir' ? "isn't a folder" : "isn't a regular file"}. Fix or remove it, then Start again.`
-}
-
-function couldNotCreate(where: string): Extract<AgentConfigResult, { ok: false }> {
-  return invalid(`${where} couldn't be created. Check the folder's permissions and free space, then Start again.`)
-}
-
-/** Creates an empty regular file (O_EXCL, never overwrites); an existing entry must already be a real file. */
-function ensureFile(p: string, mode: number, where: string): AgentConfigResult {
-  try {
-    const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = fs.constants
-    fs.closeSync(fs.openSync(p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode))
-    return { ok: true }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return couldNotCreate(where)
-  }
-  const state = entryState(p, 'file')
-  return state === 'ok' ? { ok: true } : state === 'missing' ? couldNotCreate(where) : invalid(problemDetail(where, state, 'file'))
-}
-
-/** Creates a directory (never recursive here); an existing entry must already be a real directory. */
-function ensureDir(p: string, mode: number, where: string): AgentConfigResult {
-  try {
-    fs.mkdirSync(p, { mode })
-    // The umask must not widen it. Through a descriptor opened with O_NOFOLLOW, so a link swapped in for the new
-    // directory is refused instead of having its target's mode changed.
-    const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fs.constants
-    const fd = fs.openSync(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-    try {
-      fs.fchmodSync(fd, mode)
-    } finally {
-      fs.closeSync(fd)
-    }
-    return { ok: true }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return couldNotCreate(where)
-  }
-  const state = entryState(p, 'dir')
-  return state === 'ok' ? { ok: true } : state === 'missing' ? couldNotCreate(where) : invalid(problemDetail(where, state, 'dir'))
-}
-
-/** Rewrites an app-owned file in place: O_NOFOLLOW, truncate, fsync. A symlink planted at `p` fails the open. */
-export function writeOwnedFile(p: string, content: string, mode: number, where: string): AgentConfigResult {
-  try {
-    const { O_WRONLY, O_CREAT, O_NOFOLLOW } = fs.constants
-    const fd = fs.openSync(p, O_WRONLY | O_CREAT | O_NOFOLLOW, mode)
-    try {
-      fs.ftruncateSync(fd, 0)
-      fs.writeSync(fd, content)
-      fs.fsyncSync(fd)
-    } finally {
-      fs.closeSync(fd)
-    }
-    return { ok: true }
-  } catch {
-    const state = entryState(p, 'file')
-    return state === 'symlink' || state === 'wrong-type' ? invalid(problemDetail(where, state, 'file')) : couldNotCreate(where)
-  }
-}
+// `fs.constants` is read inside the functions, never at import (see home-mount.ts): several suites mock `fs`.
 
 /** The per-workspace state dir `S` and the entries Codex's sandbox gets from it. */
 export function codexStatePaths(paths: SandboxPaths, slug: string) {
@@ -177,14 +110,9 @@ export function codexQuarantineFolder(paths: SandboxPaths, slug: string): string
   return `${coHomeDisplay()}/sandbox/${slug}/${path.basename(dir)}`
 }
 
-/** `H` exists and is a real directory (a symlink is not): the only case in which anything under it is touched. */
-function homeIsRealDir(paths: SandboxPaths): boolean {
-  return entryState(paths.codexDir, 'dir') === 'ok'
-}
-
 /** Mount targets and shadow roots in `H`. A no-op when `H` is not a real directory: `H` itself is never created. */
 export function precreateCodexHome(paths: SandboxPaths): AgentConfigResult {
-  if (!homeIsRealDir(paths)) return { ok: true }
+  if (!homeIsRealDir(paths.codexDir)) return { ok: true }
   for (const name of HOST_FILES) {
     const result = ensureFile(path.join(paths.codexDir, name), 0o600, `~/.codex/${name}`)
     if (!result.ok) return result
@@ -280,33 +208,12 @@ export function writeOverlay(paths: SandboxPaths, slug: string, workTree: string
  * of the first socket, or `null`. Overflow is logged and not a refusal (a documented residual).
  */
 export function findHostSocket(home: string): string | null {
-  let seen = 0
-  const queue: { dir: string; rel: string; depth: number }[] = [{ dir: home, rel: '', depth: 0 }]
-  while (queue.length > 0) {
-    const { dir, rel, depth } = queue.shift() as { dir: string; rel: string; depth: number }
-    let entries: fs.Dirent[]
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      if (++seen > SOCKET_WALK_MAX_ENTRIES) {
-        log.warn(`[codex-sandbox-config] socket walk stopped after ${SOCKET_WALK_MAX_ENTRIES} entries`)
-        return null
-      }
-      const entryRel = rel === '' ? entry.name : `${rel}/${entry.name}`
-      if (entry.isSocket()) return entryRel
-      const skipped = depth === 0 && SOCKET_WALK_SKIP.has(entry.name)
-      if (entry.isDirectory() && !skipped && depth < SOCKET_WALK_MAX_DEPTH) queue.push({ dir: path.join(dir, entry.name), rel: entryRel, depth: depth + 1 })
-    }
-  }
-  return null
+  return findSocketInHome(home, SOCKET_WALK_SKIP, '[codex-sandbox-config]')
 }
 
 /** Refuses a host with a socket in `H` outside the shadowed directories. */
 export function refuseHostSockets(paths: SandboxPaths): AgentConfigResult {
-  if (!homeIsRealDir(paths)) return { ok: true }
+  if (!homeIsRealDir(paths.codexDir)) return { ok: true }
   const socket = findHostSocket(paths.codexDir)
   if (socket === null) return { ok: true }
   return invalid(
@@ -316,12 +223,12 @@ export function refuseHostSockets(paths: SandboxPaths): AgentConfigResult {
 
 /** `prepare('plan')` for Codex: precreate `H` and `S`, refuse sockets, write the overlay. The first problem stops it. */
 export function prepareCodexConfig(paths: SandboxPaths, slug: string, workTree: string): AgentConfigResult {
-  if (!homeIsRealDir(paths)) return invalid(CODEX_DESCRIPTOR.copy.readiness['never-run'].message)
+  if (!homeIsRealDir(paths.codexDir)) return invalid(CODEX_DESCRIPTOR.copy.readiness['never-run'].message)
   for (const step of [
     () => precreateCodexHome(paths),
-    () => verifyMountSources(paths.codexDir),
+    () => verifyCodexMountSources(paths.codexDir),
     () =>
-      homeIsCaseInsensitive(paths.codexDir)
+      homeIsCaseInsensitive(paths.codexDir, 'config.toml')
         ? invalid('Codex in the sandbox needs ~/.codex on a case-sensitive filesystem.')
         : ({ ok: true } as const),
     () => precreateCodexState(paths, slug),
@@ -393,10 +300,10 @@ export function codexMounts(paths: SandboxPaths, slug: string): { source: string
     { source: s.sqlite, target: s.sqlite, readonly: false },
   ]
   // Defense in depth behind prepare: never hand a symlink or wrong-type entry to a mount (assertMountSafe also refuses it).
-  const verified = verifyMountSources(paths.codexDir)
+  const verified = verifyCodexMountSources(paths.codexDir)
   if (!verified.ok) throw new Error(verified.detail)
   const taken = new Set(mounts.map((m) => m.target))
-  for (const name of preexistingGuardedFiles(paths.codexDir)) {
+  for (const name of preexistingNameSetFiles(paths.codexDir, inGuardNameSet)) {
     if (!taken.has(h(name))) mounts.push({ source: h(name), target: h(name), readonly: true })
   }
   return mounts
@@ -407,52 +314,13 @@ export function codexMounts(paths: SandboxPaths, slug: string): { source: string
  * type and not a symlink (SM-1). A planted or user-made symlink would be followed by the host's Codex and could
  * not be pinned read-only by a bind mount of the link itself.
  */
-function verifyMountSources(home: string): AgentConfigResult {
-  const check = (name: string, kind: Kind): AgentConfigResult => {
-    const state = entryState(path.join(home, name), kind)
-    return state === 'symlink' || state === 'wrong-type' ? invalid(problemDetail(`~/.codex/${name}`, state, kind)) : { ok: true }
-  }
-  for (const name of HOST_READONLY_ENTRIES) {
-    const result = check(name, name === 'AGENTS.md' ? 'file' : 'dir')
-    if (!result.ok) return result
-  }
-  let names: string[]
-  try {
-    names = fs.readdirSync(home).filter(inGuardNameSet)
-  } catch {
-    return { ok: true }
-  }
-  for (const name of names) {
-    const result = check(name, 'file')
-    if (!result.ok) return result
-  }
-  return { ok: true }
-}
-
-/**
- * On a case-insensitive filesystem (macOS APFS, an ext4 casefold dir) the container could write `CONFIG.TOML` or
- * `.ENV` through the read-write home and alias the read-only overlays. Probes with the case-swapped name of an entry
- * that was just created: the same inode means the home is case-insensitive.
- */
-function homeIsCaseInsensitive(home: string): boolean {
-  try {
-    const real = fs.lstatSync(path.join(home, 'config.toml'))
-    const swapped = fs.lstatSync(path.join(home, 'CONFIG.TOML'))
-    return real.ino === swapped.ino && real.dev === swapped.dev
-  } catch {
-    return false
-  }
-}
-
-/** The top-level regular files of `H` the guard watches (`AGENTS.override.md`, `hooks.json`, `x.config.toml`, `.env.*`) that already exist. */
-function preexistingGuardedFiles(home: string): string[] {
-  let names: string[]
-  try {
-    names = fs.readdirSync(home)
-  } catch {
-    return []
-  }
-  return names.filter((name) => inGuardNameSet(name) && entryState(path.join(home, name), 'file') === 'ok').sort()
+function verifyCodexMountSources(home: string): AgentConfigResult {
+  return verifyMountSources(
+    home,
+    '~/.codex',
+    HOST_READONLY_ENTRIES.map((name) => ({ name, kind: name === 'AGENTS.md' ? ('file' as const) : ('dir' as const) })),
+    inGuardNameSet,
+  )
 }
 
 /** Removes the workspace's Codex state, without following a link. `codex-quarantine` is kept: "nothing was deleted" must stay true. */
@@ -467,7 +335,7 @@ export function clearCodexState(paths: SandboxPaths, slug: string, keepBaseline 
 
 /** Pure (lstat and one capped read, no writes): can Codex start in the sandbox? Codes key `descriptor.copy.readiness`. */
 export function codexReadiness(paths: SandboxPaths): AgentReadiness {
-  if (!homeIsRealDir(paths)) return { ok: false, code: 'never-run' }
+  if (!homeIsRealDir(paths.codexDir)) return { ok: false, code: 'never-run' }
   const store = authStore(paths)
   if (store !== null && store !== 'file') return { ok: false, code: 'keyring' }
   if (entryState(path.join(paths.codexDir, 'auth.json'), 'file') !== 'ok') return { ok: false, code: 'not-signed-in' }
