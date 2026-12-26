@@ -202,6 +202,17 @@ export function codexCandidates(home: string): readonly PluginCandidate[] {
 /** Either layout's manifest names the plugin when its hook script is not where Claude's is. */
 export const CODEX_MANIFESTS = [path.join('.codex-plugin', 'plugin.json'), path.join('.claude-plugin', 'plugin.json')] as const
 
+/** Pi's agent dir inside `home`, where `pi-claude-marketplace` keeps its clones and the bridged hooks. */
+const piMarketplaceDir = (home: string): string => path.join(home, '.pi', 'agent', 'pi-claude-marketplace')
+
+/** Where `pi-claude-marketplace` clones a marketplace: `sources/<marketplace>/plugins/corner-office`. */
+export function piCandidates(home: string): readonly PluginCandidate[] {
+  return [{ root: path.join(piMarketplaceDir(home), 'sources'), segments: [ANY_DIR, 'plugins', CORNER_OFFICE_PLUGIN] }]
+}
+
+/** The file the marketplace writes only when it has installed (not just cloned) the plugin's hooks. */
+const piHooksFile = (home: string): string => path.join(piMarketplaceDir(home), 'hooks', CORNER_OFFICE_PLUGIN, 'hooks.json')
+
 /**
  * PluginDetectorService scans the Claude Code plugin cache for the
  * corner-office plugin and reports version and capability status.
@@ -242,6 +253,27 @@ export class PluginDetectorService {
       minimumVersion: null,
     })
     return this.withEvents(match)
+  }
+
+  /**
+   * Pi's plugin (TRD P13): the clone in `sources/` counts only when the marketplace has also installed its hooks
+   * (`hooks/corner-office/hooks.json` is a regular file); a clone alone is "not installed". Never throws.
+   */
+  async getPiStatus(): Promise<PluginStatus> {
+    try {
+      const home = os.homedir()
+      const match = await detectPlugin({
+        candidates: piCandidates(home),
+        marker: EMIT_ACTIVITY_FILE,
+        manifests: CODEX_MANIFESTS,
+        minimumVersion: null,
+      })
+      if (match.installed && !(await isRegularFile(piHooksFile(home)))) return this.withEvents(NOT_INSTALLED)
+      return await this.withEvents(match)
+    } catch (err) {
+      log.warn('[PluginDetector] Pi detection failed:', err)
+      return { ...NOT_INSTALLED, eventsEnabled: false }
+    }
   }
 
   private async withEvents(match: PluginMatch): Promise<PluginStatus> {
