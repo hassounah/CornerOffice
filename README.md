@@ -172,14 +172,15 @@ make package-deb ARCH=x64
 
 ## Agents
 
-Corner Office starts sessions with a coding agent. Two are supported:
+Corner Office starts sessions with a coding agent. Three are supported:
 
 | Agent | Install | Where it runs |
 | --- | --- | --- |
 | **Claude Code** | `claude` on your PATH (see Claude Code's own install guide) | host and sandbox |
 | **Codex** | `pnpm add -g @openai/codex` (or any install that puts `codex` on your PATH) | host and sandbox |
+| **Pi** | `curl -fsSL https://pi.dev/install.sh \| sh`, or `pnpm add -g @earendil-works/pi-coding-agent` to keep it out of folders sandbox sessions can change | host only for now |
 
-Start Session asks **Where** to run: **Host** means this computer (your own shell, your own `~/.claude` or `~/.codex`), and **Sandbox** means a Docker container. It shows an **Agent** row whenever more than one agent is available. An agent whose command isn't found on your PATH is labelled "(may not be installed)" and stays selectable: the check is advisory, because your shell may find it where the app can't. If a session exits with code 127 within ten seconds, the terminal shows a banner with the install command (with a copy button), **Retry** (start the same agent again) and **Change agent** (back to the chooser).
+Start Session asks **Where** to run: **Host** means this computer (your own shell, your own `~/.claude`, `~/.codex` or `~/.pi`), and **Sandbox** means a Docker container. It shows an **Agent** row whenever more than one agent is available. An agent whose command isn't found on your PATH is labelled "(may not be installed)" and stays selectable: the check is advisory, because your shell may find it where the app can't. If a session exits with code 127 within ten seconds, the terminal shows a banner with the install command (with a copy button), **Retry** (start the same agent again) and **Change agent** (back to the chooser).
 
 Your last choice is remembered per workspace (and as the default for new ones). If a remembered option isn't available any more, the chooser falls back and says what it changed. It never switches your agent silently. A host start of an agent whose command was not found on your PATH is not remembered, so a mistaken start doesn't become your default (if your shell finds the agent where the app can't, choose it again and it is remembered once the app can see it).
 
@@ -193,10 +194,27 @@ The sandbox's risks, and what the Codex guard does and doesn't cover, are under 
 | Claude · sandbox | Skip, Auto | Skip adds `--dangerously-skip-permissions`; the sandbox is the boundary. |
 | Codex · host | Default, Auto | Default uses your Codex config (normally: ask before risky actions). Auto adds `--approve-for-me`. |
 | Codex · sandbox | Skip | Skip adds `--dangerously-bypass-approvals-and-sandbox`; the container is the boundary. Codex's own sandbox can't run inside a container. |
+| Pi · host | No approvals | Pi has no approval prompts: it runs tools without asking. Corner Office starts it in regular mode (`--tui-mode regular`) so you can scroll back. |
 
 ### Plugin status and chat
 
-Settings shows one plugin row per agent. The Claude row is always there. The Codex row appears only when Codex is found on your machine.
+Settings shows one plugin row per agent. The Claude row is always there. The Codex and Pi rows appear only when that agent is found on your machine.
+
+- **Pi's plugin** comes through Pi's Claude marketplace extension. Run these in a terminal, then the last two inside Pi:
+
+  ```
+  pi install npm:pi-subagents
+  pi install npm:pi-mcp-adapter
+  pi install npm:@quintinshaw/pi-dynamic-workflows
+  pi install npm:pi-claude-marketplace
+  ```
+
+  ```
+  /claude:plugin marketplace add hassounah/amerh
+  /claude:plugin install --partial corner-office@amerh
+  ```
+
+  Attention alerts aren't available for Pi, because Pi never asks for approval.
 
 - A Corner Office plugin for Codex isn't published yet. Without it Codex sessions work, but activity tracking and idle alerts are off for Codex: the session header and the workspace card say "Codex running · activity tracking off", and Corner Office doesn't report a session waiting on an approval prompt as idle.
 - **Chat is not available for Codex sessions yet.** Chat and permission relay need a session channel, which only Claude Code has. The chat entry is disabled with the reason, and the session list is empty.

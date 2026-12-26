@@ -30,6 +30,8 @@ and each one needs a human, or a security review, to say yes.
 7. Update the expected derived hidden-segment allowlist in `src/__tests__/sandbox-paths.test.ts` (the `hiddenHomeSegments()` assertion; a security review reads that diff), and run `pnpm vitest run src/__tests__/sandbox-phase-a-golden.test.ts`: the golden fixture for Claude must not change.
 8. Run `pnpm vitest run src/__tests__/agents/contract.test.ts`, then add agent-specific tests.
 
+Re-check the read-only lists (the mounted `~/.pi` entries and the guard's name set) per Pi major version: a new Pi may load or write files they don't cover. The Docker test commands are in the Docker tests section.
+
 `defineAgent` fails at module load with a message naming the agent and the fix
 when the descriptor and handler disagree (for example sandbox modes without a
 `sandbox` handler, or a host argv token containing shell metacharacters).
