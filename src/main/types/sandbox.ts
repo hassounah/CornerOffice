@@ -232,9 +232,20 @@ export type SandboxNotice =
   | { kind: 'image-ready'; slug: string | null }
   /**
    * The agent's guard moved `count` new files out of its home (D9). `file` is the original name when exactly one moved
-   * and the name is plain; `destination` is where that one went. Both are null for several.
+   * and the name is plain; `destination` is where that one went. Both are null for several. `commandKey` is set when one
+   * of them is the sign-in file, moved because it held a command the host's agent would run (Pi, #0043 SEC-P5).
    */
-  | { kind: 'agent-files-quarantined'; slug: string; agentId: AgentId; count: number; file: string | null; destination: string | null }
+  | {
+      kind: 'agent-files-quarantined'
+      slug: string
+      agentId: AgentId
+      count: number
+      file: string | null
+      destination: string | null
+      commandKey?: true
+      /** Pi's sign-in file was deleted and an empty one put back; `count` then counts only the other files moved (may be 0). */
+      authRecreated?: true
+    }
   /** The agent's guard could not finish checking its home (too many entries to walk). Nothing was deleted; it checks again later. */
   | { kind: 'agent-guard-incomplete'; slug: string; agentId: AgentId; lostBaseline?: boolean }
 

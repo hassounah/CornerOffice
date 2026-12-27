@@ -242,6 +242,48 @@ describe('ending a session', () => {
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('codex afterStop failed for myslug'))
   })
 
+  it('passes commandKey from the guard outcome through to the notice', async () => {
+    const h = prepared()
+    const notices: unknown[] = []
+    const manager = createSandboxManager(h.makeDeps({ notify: (notice) => notices.push(notice) }))
+    await manager.startSession(h.opts({ agentId: 'codex' }))
+    h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+    codexAfterStop.mockReturnValueOnce({ quarantined: 1, shown: 'agent/auth.json', destination: '~/.corner-office/sandbox/myslug/codex-quarantine/x-1', commandKey: true })
+
+    await manager.endSession('myslug')
+
+    expect(notices).toContainEqual({
+      kind: 'agent-files-quarantined',
+      slug: 'myslug',
+      agentId: 'codex',
+      count: 1,
+      file: 'agent/auth.json',
+      destination: '~/.corner-office/sandbox/myslug/codex-quarantine/x-1',
+      commandKey: true,
+    })
+  })
+
+  it('raises a notice for a recreated sign-in file even when no other file moved', async () => {
+    const h = prepared()
+    const notices: unknown[] = []
+    const manager = createSandboxManager(h.makeDeps({ notify: (notice) => notices.push(notice) }))
+    await manager.startSession(h.opts({ agentId: 'codex' }))
+    h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+    codexAfterStop.mockReturnValueOnce({ quarantined: 0, shown: null, destination: null, authRecreated: true })
+
+    await manager.endSession('myslug')
+
+    expect(notices).toContainEqual({
+      kind: 'agent-files-quarantined',
+      slug: 'myslug',
+      agentId: 'codex',
+      count: 0,
+      file: null,
+      destination: null,
+      authRecreated: true,
+    })
+  })
+
   it('raises one agent-files-quarantined notice when afterStop moved files, and none when it moved nothing', async () => {
     const h = prepared()
     const notices: unknown[] = []

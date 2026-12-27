@@ -41,6 +41,12 @@ export interface QuarantineOutcome {
   incomplete?: boolean
   /** With `incomplete`: the guard's record of which files are the user's was lost or damaged, so it won't start until the sandbox is reset. */
   lostBaseline?: boolean
+  /** The guard moved a sign-in file because it held a command that host Pi would run (#0043 SEC-P2): the notice says so. */
+  commandKey?: boolean
+  /** Pi's sign-in file was deleted in the session and an empty one was put back (#0043); `quarantined` counts only the other files moved. */
+  authRecreated?: boolean
+  /** The guard's check of the sign-in file could not run, so the file was not moved and the check is not complete (Delete does not reset it). */
+  checkFailed?: boolean
 }
 /** `code` ∈ descriptor.copy.readiness. */
 export type AgentReadiness = { ok: true } | { ok: false; code: string }

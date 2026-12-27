@@ -65,11 +65,13 @@ describe('agent descriptors', () => {
       ]
     }
 
-    it('pins the Phase A data: host only, one fact-mode, no sandbox entries', () => {
+    it('pins the data: one host mode, one sandbox mode (skip), home entry .pi', () => {
       expect(PI_DESCRIPTOR.capabilities).toEqual({ channels: false, plugin: true })
       expect(PI_DESCRIPTOR.permissionModes.host.map((m) => m.mode)).toEqual(['default'])
-      expect(PI_DESCRIPTOR.permissionModes.sandbox).toEqual([])
-      expect(PI_DESCRIPTOR.homeEntries).toEqual([])
+      expect(PI_DESCRIPTOR.permissionModes.sandbox).toEqual([
+        { mode: 'skip', label: 'No approvals', note: 'Pi runs tools without asking, inside the sandbox.' },
+      ])
+      expect(PI_DESCRIPTOR.homeEntries).toEqual(['.pi'])
       expect(Object.keys(PI_DESCRIPTOR.copy.readiness)).toEqual(['never-run', 'not-signed-in', 'config-invalid'])
       expect(PI_DESCRIPTOR.copy.reinstallCommand).toBe('pnpm add -g @earendil-works/pi-coding-agent')
     })
@@ -98,8 +100,8 @@ describe('agent descriptors', () => {
       for (const text of copyStrings()) expect(text).not.toMatch(/guard|overlay|quarantine/i)
     })
 
-    it('is left out of sandboxAgents() until it has a sandbox mode', () => {
-      expect(sandboxAgents().map((d) => d.id)).toEqual(['claude', 'codex'])
+    it('is in sandboxAgents() now that it has a sandbox mode', () => {
+      expect(sandboxAgents().map((d) => d.id)).toEqual(['claude', 'codex', 'pi'])
     })
   })
 

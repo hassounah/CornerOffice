@@ -945,6 +945,52 @@ describe('NotificationService.notifySandbox', () => {
       expect(n.detail).not.toContain('-quarantine')
     })
 
+    describe('commandKey (Pi sign-in file)', () => {
+      const PI_DEST = '~/.corner-office/sandbox/ws-a/pi-quarantine/agent_auth.json-1700000000000'
+      const SENTENCE =
+        'Pi in the sandbox changed your Pi sign-in file in a way that could make Pi on your computer run a command or send your key elsewhere. Corner Office moved ~/.pi/agent/auth.json to'
+
+      it('says the agreed sentence verbatim, with no command and no move-it-back sentence', () => {
+        const n = raise({ agentId: 'pi', file: 'agent/auth.json', destination: PI_DEST, commandKey: true })
+        expect(n.detail).toBe(`${SENTENCE} ${PI_DEST}. Nothing was deleted. Sign in to Pi on this computer again.`)
+        expect(n.command).toBeUndefined()
+        expect(n.detail).not.toContain('move it back')
+        expect(n.tier).toBe('requiresAction')
+      })
+
+      it('with several files moved, the sentence comes first, then the count of the others', () => {
+        const dir = '~/.corner-office/sandbox/ws-a/pi-quarantine/'
+        const n = raise({ agentId: 'pi', count: 3, file: null, destination: dir, commandKey: true })
+        expect(n.detail).toBe(`${SENTENCE} ${dir}. Nothing was deleted. Sign in to Pi on this computer again. It also moved 2 other files to ${dir}.`)
+        expect(n.command).toBeUndefined()
+        expect(raise({ agentId: 'pi', count: 2, file: null, destination: dir, commandKey: true }).detail).toContain('It also moved 1 other file to')
+      })
+
+      it('a deleted sign-in file has its own text and no move-it-back command', () => {
+        const n = raise({ agentId: 'pi', count: 0, file: null, destination: null, authRecreated: true })
+        expect(n.detail).toBe(
+          "Pi in the sandbox deleted your Pi sign-in file. Corner Office put back an empty ~/.pi/agent/auth.json so Pi on your computer doesn't pick up an older sign-in file. Sign in to Pi on this computer again."
+        )
+        expect(n.command).toBeUndefined()
+        expect(n.tier).toBe('requiresAction')
+      })
+
+      it('a deleted sign-in file plus other moved files adds the suffix', () => {
+        const dir = '~/.corner-office/sandbox/ws-a/pi-quarantine/'
+        const one = raise({ agentId: 'pi', count: 1, file: null, destination: dir, authRecreated: true })
+        expect(one.detail).toContain(`Sign in to Pi on this computer again. It also moved 1 other file to ${dir}.`)
+        expect(raise({ agentId: 'pi', count: 3, file: null, destination: dir, authRecreated: true }).detail).toContain('It also moved 3 other files to')
+        expect(one.command).toBeUndefined()
+      })
+
+      it('a prefixed name is shown by name, and still offers the mv command without commandKey', () => {
+        const n = raise({ file: 'agent/settings.json', destination: PI_DEST })
+        expect(n.detail).toContain('added agent/settings.json to ~/.codex')
+        expect(n.command).toBe(`mv ${PI_DEST} ~/.codex/agent/settings.json`)
+        expect(raise({ file: 'a/b/c' }).detail).toContain('added a new file')
+      })
+    })
+
     it('a single file with no known destination says it was moved aside, with no command', () => {
       const n = raise({ count: 1, destination: null })
       expect(n.detail).toContain('moved it aside')

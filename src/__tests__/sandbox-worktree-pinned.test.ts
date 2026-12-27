@@ -29,6 +29,8 @@ function fakeSandboxPaths(sandboxesRoot: string): SandboxPaths {
     sandboxStateRoot: path.join(sandboxesRoot, '..', 'state'),
     claudeDir: '/dev/null',
     codexDir: '/dev/null',
+    piHome: '/dev/null',
+    piAgentDir: '/dev/null',
     claudeJson: '/dev/null',
     claudeSettings: '/dev/null',
     claudeMd: '/dev/null',

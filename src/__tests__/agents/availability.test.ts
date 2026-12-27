@@ -3,6 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { getHostAvailability, isOnHostPath } from '../../main/agents/availability'
+import { PI_DESCRIPTOR } from '../../main/agents/pi/descriptor'
+import { sandboxPaths } from '../../main/services/sandbox-paths'
 
 const dirs: string[] = []
 
@@ -84,6 +86,20 @@ describe('getHostAvailability', () => {
     const result = getHostAvailability({ pathEnv: bin, home: mkTmp(), writableRoots: [root] })
 
     expect(result.codex).toBe(`found-in-writable-root:${path.join(real, 'codex')}`)
+  })
+
+  it('flags a Pi installed under ~/.pi (the install script) as found-in-writable-root, because ~/.pi is rw to the sandbox (Q12)', () => {
+    const home = fs.realpathSync(mkTmp())
+    const paths = sandboxPaths(home)
+    const real = path.join(paths.piAgentDir, 'bin')
+    writeBinary(real, 'pi', 0o755)
+    const bin = mkTmp()
+    fs.symlinkSync(path.join(real, 'pi'), path.join(bin, 'pi'))
+
+    const result = getHostAvailability({ pathEnv: bin, home, writableRoots: paths.rwMountRoots })
+
+    expect(result.pi).toBe(`found-in-writable-root:${path.join(real, 'pi')}`)
+    expect(PI_DESCRIPTOR.copy.reinstallCommand).toBe('pnpm add -g @earendil-works/pi-coding-agent')
   })
 
   it('leaves a binary outside every writable root, and a sibling that only shares a prefix, as found', () => {

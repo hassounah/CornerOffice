@@ -42,10 +42,14 @@ interface PluginLookup {
 export function useSessionAgent(slug: string): SessionAgentInfo {
   const state = useTerminalStore((s) => s.sessions[slug] ?? 'none')
   const sessionAgent = useTerminalStore((s) => s.sessionAgent[slug])
+  // A primitive selector, so the hook re-renders only when this workspace's session kind changes.
+  const kind = useTerminalStore((s) => s.sessionKind[slug])
   const live = state === 'starting' || state === 'running'
   const agentId = live ? (sessionAgent ?? LEGACY_AGENT_ID) : null
   const descriptor = agentId ? getDescriptor(agentId) : null
-  const tracksActivity = descriptor?.copy.noActivity != null
+  // A sandbox session of an agent whose plugin is baked into the image has the plugin there, whatever the host has.
+  const pluginInImage = kind === 'sandbox' && descriptor?.plugin?.inSandboxImage === true
+  const tracksActivity = descriptor?.copy.noActivity != null && !pluginInImage
 
   const [lookup, setLookup] = useState<PluginLookup | null>(null)
   const lookupKey = agentId && tracksActivity ? `${slug}:${agentId}` : null

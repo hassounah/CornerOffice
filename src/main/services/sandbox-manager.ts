@@ -51,8 +51,8 @@ import type { AgentId } from '../agents/descriptors'
 import type { AgentConfigResult, AgentHandler, AgentMountSpec, QuarantineOutcome, SandboxCtx } from '../agents/handler'
 import { getHandler } from '../agents/registry'
 import type { PermMode } from '../agents/claude/handler'
-import { effectiveAllowlist } from './sandbox-allowlist'
-import { createSandboxNetwork } from './sandbox-network'
+import { effectiveAllowlist, userAllowlist } from './sandbox-allowlist'
+import { createSandboxNetwork, runFirewallInit } from './sandbox-network'
 import type { LiveUpdateStatus } from './sandbox-network'
 import { coHomeDisplay } from './app-home'
 import { readMemoryDocsRoot, readPipelineBranches } from './workspace-parser'
@@ -900,6 +900,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     docker,
     now: deps.now,
     effectiveAllowlist: (slug) => effectiveAllowlist(config.getSandboxConfig(), slug),
+    userAllowlist: (slug) => userAllowlist(config.getSandboxConfig(), slug),
     isLiveAllowlistSession: (slug) => sessionStates.get(slug) === 'running' && sessionModes.get(slug)?.networkMode === 'allowlist',
     onBlocked: callbacks.onBlocked ?? ((): void => {}),
     // Fixed copy: it never names the domain, because the agent chooses the name (UX-H1).
@@ -1734,8 +1735,8 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
       if (networkMode === 'open') {
         await docker.run(firewallInitArgv(c, 'open'), { timeoutMs: FIREWALL_INIT_TIMEOUT_MS })
       } else {
-        const allowlist = effectiveAllowlist(config.getSandboxConfig(), slug)
-        await docker.run(firewallInitArgv(c, 'allowlist'), { stdin: allowlist.join('\n'), timeoutMs: FIREWALL_INIT_TIMEOUT_MS })
+        const sandboxConfig = config.getSandboxConfig()
+        await runFirewallInit(docker, c, effectiveAllowlist(sandboxConfig, slug), userAllowlist(sandboxConfig, slug), slug)
       }
     } catch (err) {
       if (!(err instanceof DockerError)) throw err
@@ -1844,9 +1845,18 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
   /** One notice per sweep that moved at least one file (so about one per session): it stays in the notification history. */
   function raiseQuarantine(slug: string, agentId: AgentId, outcome: QuarantineOutcome | undefined): void {
     if (!outcome) return
-    if (outcome.quarantined > 0) {
+    if (outcome.quarantined > 0 || outcome.authRecreated) {
       log.info(`[sandbox-manager] ${agentId} guard for ${slug} quarantined ${outcome.quarantined} item(s)`)
-      notify({ kind: 'agent-files-quarantined', slug, agentId, count: outcome.quarantined, file: outcome.shown, destination: outcome.destination })
+      notify({
+        kind: 'agent-files-quarantined',
+        slug,
+        agentId,
+        count: outcome.quarantined,
+        file: outcome.shown,
+        destination: outcome.destination,
+        ...(outcome.commandKey ? { commandKey: true as const } : {}),
+        ...(outcome.authRecreated ? { authRecreated: true as const } : {}),
+      })
     }
     if (outcome.incomplete) {
       log.warn(`[sandbox-manager] ${agentId} guard for ${slug} could not finish its check`)

@@ -1091,7 +1091,7 @@ describe('RecreateDialog', () => {
   const ro = (path: string, source: 'settings' | 'memory.md' | 'app' = 'app') => ({ path, readonly: true, source })
 
   it.each([
-    ['image', 'The sandbox image was updated.'],
+    ['image', 'The sandbox image was updated with new tools.'],
     ['mount-plan', 'The folders shared with the sandbox changed.'],
     ['port', "The sandbox's channel port changed."],
     ['new-container', "This sandbox doesn't exist yet. Nothing will be removed."],
@@ -1104,7 +1104,7 @@ describe('RecreateDialog', () => {
     renderDialog(plan({ reason: 'image', agentId: 'codex' }))
     const dialog = screen.getByRole('alertdialog')
     expect(dialog).toHaveTextContent('Recreate the Codex sandbox?')
-    expect(dialog).toHaveTextContent('The sandbox image was updated.')
+    expect(dialog).toHaveTextContent('The sandbox image was updated with new tools.')
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Recreate' }))
     expect(api.recreate).toHaveBeenCalledWith('ws', false, expect.any(String), 'codex')
@@ -2140,7 +2140,7 @@ describe('StartSessionChooser — build prompt for an agent the image predates (
   })
 })
 
-describe('StartSessionChooser — Pi (Phase A, host only)', () => {
+describe('StartSessionChooser — Pi', () => {
   const PI_HOST = { choice: { agentId: 'pi', location: 'host', hostPermissionMode: 'default', sandboxPermissionMode: 'skip', networkMode: 'allowlist' } as SessionChoice, source: 'last' as const }
   const PI_SANDBOX = { choice: { ...PI_HOST.choice, location: 'sandbox' } as SessionChoice, source: 'last' as const }
 
@@ -2161,22 +2161,21 @@ describe('StartSessionChooser — Pi (Phase A, host only)', () => {
     expect(screen.getByTestId('will-start')).toHaveTextContent('Will start: Pi · Host · No approvals')
   })
 
-  it('says Pi is not in the sandbox yet when Sandbox is picked', async () => {
+  it('Sandbox can be picked for Pi: no "not available" line, and "No approvals" is shown as a fact', async () => {
     renderChooser({ agents: AGENT_DESCRIPTORS, initial: PI_HOST })
     await userEvent.click(radio('Sandbox'))
-    expect(radio('Host')).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByText("Pi isn't available in the sandbox yet.")).toBeInTheDocument()
+    expect(radio('Sandbox')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText("Pi isn't available in the sandbox yet.")).toBeNull()
+    expect(screen.getByTestId('permission-static')).toHaveTextContent('No approvals')
   })
 
-  it('a remembered Pi + Sandbox falls back to Host, and the notice says so (M-6)', async () => {
+  it('a remembered Pi + Sandbox stays on Sandbox', async () => {
     getDefaults.mockResolvedValue(ok({ choice: PI_SANDBOX.choice, source: 'last' }))
     useSandboxStore.setState({ status: {}, environment: null })
     api.getStatus.mockResolvedValue(ok(status()))
     render(<StartSessionChooser slug="ws" agents={AGENT_DESCRIPTORS} onClose={vi.fn()} />)
-    await screen.findByTestId('notices')
-    expect(screen.getByTestId('notices')).toHaveTextContent("Pi doesn't run in the sandbox yet, so Host is selected.")
-    expect(radio('Host')).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByText("Pi isn't available in the sandbox yet.")).toBeInTheDocument()
+    await vi.waitFor(() => expect(radio('Sandbox')).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.queryByText("Pi isn't available in the sandbox yet.")).toBeNull()
   })
 
   it('has no axe violations', async () => {

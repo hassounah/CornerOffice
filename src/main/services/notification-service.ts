@@ -4,8 +4,8 @@ import type { NotificationConfig } from '../types/config'
 import type { SandboxNotice } from '../types/sandbox'
 import { getDescriptor } from '../agents/descriptors'
 
-/** The only file names a quarantine notice repeats back. */
-const QUARANTINE_NAME_RE = /^[A-Za-z0-9._-]{1,100}$/
+/** The only file names a quarantine notice repeats back; a file in a second guarded folder is `<folder>/<name>` (Pi's `agent/settings.json`). */
+const QUARANTINE_NAME_RE = /^(?:[a-z]+\/)?[A-Za-z0-9._-]{1,100}$/
 /** A path as the guard reports it: starts at `~/` and holds only plain path characters. */
 const QUARANTINE_PATH_RE = /^~\/(?!.*\.\.)[A-Za-z0-9._/-]{1,400}$/
 
@@ -280,14 +280,20 @@ export class NotificationService {
         const single = notice.count === 1 && destination !== null
         const where = destination ?? 'a quarantine folder'
         // Shown only for a plain name, so nothing agent-chosen reaches a shell command. Copying it is the user's decision; nothing runs it.
-        const command = single && file !== 'a new file' ? `mv ${destination} ${home}/${file}` : undefined
+        // A moved sign-in file gets its own plain sentence first and no "move it back" command: putting it back would undo the protection.
+        const command = !notice.commandKey && single && file !== 'a new file' ? `mv ${destination} ${home}/${file}` : undefined
+        const others = notice.count - 1
         this.dispatch({
           ...base,
           workspace: notice.slug,
           // Moving files out of the host agent home is a security event: it can't be disabled or silenced.
           tier: 'requiresAction',
           summary: `Files moved out of ${home}`,
-          detail: single
+          detail: notice.authRecreated
+            ? `Pi in the sandbox deleted your Pi sign-in file. Corner Office put back an empty ~/.pi/agent/auth.json so Pi on your computer doesn't pick up an older sign-in file. Sign in to Pi on this computer again.${notice.count > 0 ? ` It also moved ${notice.count} other file${notice.count === 1 ? '' : 's'} to ${where}.` : ''}`
+            : notice.commandKey
+            ? `Pi in the sandbox changed your Pi sign-in file in a way that could make Pi on your computer run a command or send your key elsewhere. Corner Office moved ~/.pi/agent/auth.json to ${where}. Nothing was deleted. Sign in to Pi on this computer again.${others > 0 ? ` It also moved ${others} other file${others === 1 ? '' : 's'} to ${where}.` : ''}`
+            : single
             ? `${agent.displayName} in the sandbox added ${file} to ${home}. ${agent.displayName} on your computer could load it, so Corner Office moved it to ${destination}. Nothing was deleted.${command ? ' If you trust it, review it and then move it back.' : ''}`
             : notice.count === 1
               ? `${agent.displayName} in the sandbox added ${file} to ${home}. ${agent.displayName} on your computer could load it, so Corner Office moved it aside. Nothing was deleted.`

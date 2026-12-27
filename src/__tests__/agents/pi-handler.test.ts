@@ -29,8 +29,12 @@ describe('pi host handler', () => {
     expect([...(PI_HANDLER.host.envAllow ?? [])]).toEqual([])
   })
 
-  it('has no sandbox half yet', () => {
-    expect(PI_HANDLER.sandbox).toBeUndefined()
+  it('has a sandbox half with the guard hooks', () => {
+    const s = PI_HANDLER.sandbox
+    expect(s).toBeDefined()
+    for (const hook of ['readiness', 'prepare', 'mounts', 'launch', 'cleanup', 'afterStop', 'quarantineFolder', 'sweepPending'] as const) {
+      expect(typeof s?.[hook]).toBe('function')
+    }
   })
 
   it('reads its plugin status from the shared detector', async () => {

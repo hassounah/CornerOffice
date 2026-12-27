@@ -12,6 +12,7 @@ import {
   homeIsRealDir,
   preexistingNameSetFiles,
   verifyMountSources,
+  walkHostSockets,
   writeOwnedFile,
 } from '../../main/agents/home-mount'
 
@@ -189,6 +190,14 @@ describe('findHostSocket', () => {
     for (let i = 0; i < 5_001; i++) fs.writeFileSync(path.join(tmp, `f${i}`), '')
     expect(findHostSocket(tmp, new Set(), '[pi-sandbox-config]')).toBeNull()
     expect(log.warn).toHaveBeenCalledWith('[pi-sandbox-config] socket walk stopped after 5000 entries')
+  })
+
+  it('walkHostSockets reports an overflow, honours its own bounds, and findHostSocket keeps the default ones', () => {
+    for (let i = 0; i < 8; i++) fs.writeFileSync(path.join(tmp, `f${i}`), '')
+    expect(walkHostSockets(tmp, new Set(), '[t]', { maxEntries: 5 })).toEqual({ socket: null, overflow: true })
+    expect(walkHostSockets(tmp, new Set(), '[t]')).toEqual({ socket: null, overflow: false })
+    fs.mkdirSync(path.join(tmp, 'a', 'b'), { recursive: true })
+    expect(walkHostSockets(tmp, new Set(), '[t]', { maxDepth: 1 }).overflow).toBe(false)
   })
 
   it('returns null for an unreadable home', () => {

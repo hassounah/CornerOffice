@@ -132,6 +132,7 @@ const mockTerminalStore = vi.hoisted(() => ({
   buildPrompt: {} as Record<string, unknown>,
   exitBanner: {} as Record<string, string | null>,
   sessionAgent: {} as Record<string, string>, // read by useSessionAgent (C6)
+  sessionKind: {} as Record<string, string>, // read by useSessionAgent (#0043 C6)
   recreatePrompt: {} as Record<string, unknown>,
   clearBuildPrompt: vi.fn(),
   clearRecreatePrompt: vi.fn(),

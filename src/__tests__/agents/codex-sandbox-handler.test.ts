@@ -98,11 +98,11 @@ describe('codex sandbox handler: mounts', () => {
   })
 
   it('also mounts every pre-existing name-set file read-only over itself, but not absent names', () => {
-    for (const name of ['AGENTS.override.md', 'hooks.json', 'x.config.toml', '.env.local']) fs.writeFileSync(path.join(H, name), 'x')
+    for (const name of ['AGENTS.override.md', 'hooks.json', 'x.config.toml', '.env.local', 'config.json']) fs.writeFileSync(path.join(H, name), 'x')
 
     const mounts = summary(sandbox().mounts(ctx))
 
-    for (const name of ['AGENTS.override.md', 'hooks.json', 'x.config.toml', '.env.local']) expect(mounts[`.codex/${name}`]).toBe(true)
+    for (const name of ['AGENTS.override.md', 'hooks.json', 'x.config.toml', '.env.local', 'config.json']) expect(mounts[`.codex/${name}`]).toBe(true)
     expect(mounts['.codex/another.config.toml']).toBeUndefined()
   })
 

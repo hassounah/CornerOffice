@@ -167,6 +167,22 @@ export function preexistingNameSetFiles(home: string, inNameSet: (name: string) 
  * socket, or `null`. Overflow is logged under `logTag` and not a refusal (a documented residual).
  */
 export function findHostSocket(home: string, skip: ReadonlySet<string>, logTag: string): string | null {
+  return walkHostSockets(home, skip, logTag).socket
+}
+
+/**
+ * `findHostSocket` with its own bounds and a report of whether the walk ran out of budget (the walk then stops, and
+ * `socket` is `null`). An agent that mounts big directories calls it once per directory, so one of them going over its
+ * budget can't hide a socket in the others.
+ */
+export function walkHostSockets(
+  home: string,
+  skip: ReadonlySet<string>,
+  logTag: string,
+  bounds: { maxEntries?: number; maxDepth?: number } = {},
+): { socket: string | null; overflow: boolean } {
+  const maxEntries = bounds.maxEntries ?? SOCKET_WALK_MAX_ENTRIES
+  const maxDepth = bounds.maxDepth ?? SOCKET_WALK_MAX_DEPTH
   let seen = 0
   const queue: { dir: string; rel: string; depth: number }[] = [{ dir: home, rel: '', depth: 0 }]
   while (queue.length > 0) {
@@ -178,15 +194,15 @@ export function findHostSocket(home: string, skip: ReadonlySet<string>, logTag: 
       continue
     }
     for (const entry of entries) {
-      if (++seen > SOCKET_WALK_MAX_ENTRIES) {
-        log.warn(`${logTag} socket walk stopped after ${SOCKET_WALK_MAX_ENTRIES} entries`)
-        return null
+      if (++seen > maxEntries) {
+        log.warn(`${logTag} socket walk stopped after ${maxEntries} entries`)
+        return { socket: null, overflow: true }
       }
       const entryRel = rel === '' ? entry.name : `${rel}/${entry.name}`
-      if (entry.isSocket()) return entryRel
+      if (entry.isSocket()) return { socket: entryRel, overflow: false }
       const skipped = depth === 0 && skip.has(entry.name)
-      if (entry.isDirectory() && !skipped && depth < SOCKET_WALK_MAX_DEPTH) queue.push({ dir: path.join(dir, entry.name), rel: entryRel, depth: depth + 1 })
+      if (entry.isDirectory() && !skipped && depth < maxDepth) queue.push({ dir: path.join(dir, entry.name), rel: entryRel, depth: depth + 1 })
     }
   }
-  return null
+  return { socket: null, overflow: false }
 }

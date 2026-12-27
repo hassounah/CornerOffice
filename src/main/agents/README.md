@@ -36,6 +36,20 @@ Re-check the read-only lists (the mounted `~/.pi` entries and the guard's name s
 when the descriptor and handler disagree (for example sandbox modes without a
 `sandbox` handler, or a host argv token containing shell metacharacters).
 
+## Docker tests
+
+The image and container checks are opt-in and skipped without Docker:
+
+```bash
+CO_DOCKER_TESTS=1 pnpm test:docker src/__tests__/docker/image.test.ts src/__tests__/docker/pi.test.ts src/__tests__/docker/codex.test.ts
+CO_DOCKER_TESTS=1 pnpm test:docker src/__tests__/docker/firewall.test.ts
+```
+
+- The image build needs internet (pi.dev, npm, GitHub). `pi.test.ts` takes about 2 minutes, almost all of it the build.
+- A failing build prints `co-sandbox: <reason>`: that line names the step (the Pi installer, a package, the marketplace, the plugin, a missing file).
+- The weekly `sandbox-image.yml` run catches upstream drift. A failure emails the repo owner (GitHub's default for scheduled workflows), and it means an upstream Pi or package release broke the build, not your change.
+- `createPiRig` in `src/__tests__/docker/helpers.ts` makes a Pi container the way production does (for the container tests).
+
 ## Worked example: Codex
 
 Codex is the smallest real agent, and the one to copy first. An agent starts host-only; the sandbox half is a second step.

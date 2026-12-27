@@ -272,10 +272,11 @@ export const GUARD_ACTIVE_FILE = 'codex-guard-active'
  * What the host's Codex would load, or run, if the sandbox created it. A `.config.toml` of any other prefix, but never
  * `config.toml` itself. Matched on the NFC-normalized, lowercased name: a case-insensitive filesystem (macOS APFS) would
  * load `agents.OVERRIDE.md` too. Shared by the guard (D9) and the mounts (pre-existing matches are mounted read-only).
+ * `config.json` is here for Pi on the host: its MCP adapter imports `~/.codex/config.json` (#0043 SEC-P10).
  */
 export function inGuardNameSet(name: string): boolean {
   const n = name.normalize('NFC').toLowerCase()
-  return n === 'agents.override.md' || n === 'hooks.json' || n.startsWith('.env') || (n.endsWith('.config.toml') && n !== 'config.toml')
+  return n === 'agents.override.md' || n === 'hooks.json' || n === 'config.json' || n.startsWith('.env') || (n.endsWith('.config.toml') && n !== 'config.toml')
 }
 
 /**

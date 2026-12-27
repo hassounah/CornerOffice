@@ -1,10 +1,8 @@
 import type { AgentDescriptor } from '../types'
 
 // ---------------------------------------------------------------------------
-// pi/descriptor.ts — the Pi coding agent's pure data (#0043 TRD §4.2). Phase A:
-// host sessions only, so the sandbox mode list and `homeEntries` are empty (Phase C
-// fills them in). Descriptor files may import only ../types: the renderer loads them
-// at startup. The product is written "Pi"; `pi` is the binary and the id.
+// pi/descriptor.ts — the Pi coding agent's pure data (#0043 TRD §4.2). Descriptor
+// files may import only ../types: the renderer loads them at startup. The product is written "Pi"; `pi` is the binary and the id.
 // ---------------------------------------------------------------------------
 
 const PI_INSTALL_GROUPS = [
@@ -30,12 +28,12 @@ export const PI_DESCRIPTOR = {
   capabilities: { channels: false, plugin: true },
   permissionModes: {
     host: [{ mode: 'default', label: 'No approvals', note: 'Pi has no approval prompts: it runs tools without asking.' }],
-    sandbox: [],
+    sandbox: [{ mode: 'skip', label: 'No approvals', note: 'Pi runs tools without asking, inside the sandbox.' }],
   },
-  homeEntries: [],
+  homeEntries: ['.pi'],
   copy: {
     notFound:
-      '`pi` may not be installed. Install it with `curl -fsSL https://pi.dev/install.sh | sh`, or with `pnpm add -g @earendil-works/pi-coding-agent` to keep it out of folders sandbox sessions can change. If it is installed, make sure ~/.local/bin is on your PATH in your shell startup files.',
+      '`pi` may not be installed. Install it with `curl -fsSL https://pi.dev/install.sh | sh`, or with `pnpm add -g @earendil-works/pi-coding-agent` to keep it out of folders sandbox sessions can change. If it is installed, add ~/.local/bin to your PATH.',
     reinstallCommand: 'pnpm add -g @earendil-works/pi-coding-agent',
     readiness: {
       'never-run': { message: 'Run Pi on this computer once first.', command: 'pi' },
@@ -61,7 +59,7 @@ export const PI_DESCRIPTOR = {
     inSandboxImage: true,
     installGroups: PI_INSTALL_GROUPS,
     installCommands: PI_INSTALL_GROUPS.flatMap((g) => g.commands),
-    nextStep: 'Run the first block in a terminal, then the second block inside Pi.',
+    nextStep: 'Run the first block in a terminal, then the second inside Pi.',
     note: "Attention alerts aren't available for Pi, because Pi never asks for approval.",
   },
 } as const satisfies AgentDescriptor
