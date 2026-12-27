@@ -77,23 +77,17 @@ describe('lists', () => {
     expect(PI_AGENT_READONLY).toContain('models-store.json')
     expect(PI_HOST_DIRS).toContain('sessions')
     for (const name of PI_HOST_DIRS) expect(PI_AGENT_READONLY).toContain(name)
-    expect(PI_HOME_READONLY).toEqual([
-      'agents',
-      'workflows',
-      'pi-claude-marketplace',
-      'settings.json',
-      'mcp.json',
-      'SYSTEM.md',
-      'APPEND_SYSTEM.md',
-      'AGENTS.md',
-      'extensions',
-      'skills',
-      'prompts',
-      'themes',
-      'npm',
-      'git',
-    ])
     expect(PI_AGENT_READONLY).not.toContain('auth.json')
+  })
+
+  it('protects the same config and code names in ~/.pi as in ~/.pi/agent (it doubles as a project .pi)', () => {
+    expect(PI_HOME_READONLY).toEqual(PI_AGENT_READONLY.filter((name) => name !== 'sessions'))
+    for (const name of ['hooks', 'commands', 'tools', 'claude-plugins.json', 'CLAUDE.md', 'AGENTS.override.md', 'models.json']) {
+      expect(PI_HOME_READONLY).toContain(name)
+    }
+    expect(PI_HOME_READONLY).not.toContain('auth.json')
+    expect(PI_HOME_READONLY).not.toContain('agent')
+    expect(PI_HOME_READONLY).not.toContain('sessions')
   })
 })
 

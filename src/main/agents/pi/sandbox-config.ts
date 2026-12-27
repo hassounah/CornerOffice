@@ -26,8 +26,11 @@ import { PI_DESCRIPTOR } from './descriptor'
 // symlink, and `P` and `H` themselves are never created. Fixed copy only: a message names a file, never its contents.
 // ---------------------------------------------------------------------------
 
-/** Entries of `H` mounted read-only over themselves when they exist: what host Pi (or its extensions) loads as code, config or instructions. */
-export const PI_AGENT_READONLY = [
+/**
+ * What host Pi (or its extensions) loads as code, config or instructions. Shared by `H` and `P`, so the two lists
+ * cannot drift apart: `P` doubles as a project-local `.pi` when host Pi starts in the home dir.
+ */
+const PI_CONFIG_AND_CODE = [
   // config and instructions
   'settings.json',
   'models.json',
@@ -61,28 +64,17 @@ export const PI_AGENT_READONLY = [
   'missions',
   'pi-claude-marketplace',
   'pi-subagents',
+] as const
+
+/** Entries of `H` mounted read-only over themselves when they exist. */
+export const PI_AGENT_READONLY = [
+  ...PI_CONFIG_AND_CODE,
   // history host Pi resumes from: the container writes to `S/pi-sessions` instead
   'sessions',
 ] as const
 
-/** Entries of `P` (outside the agent dir) mounted read-only when they exist. */
-export const PI_HOME_READONLY = [
-  'agents',
-  'workflows',
-  'pi-claude-marketplace',
-  // `~/.pi` doubles as project-local `.pi`: host Pi started in the home dir loads these from it
-  'settings.json',
-  'mcp.json',
-  'SYSTEM.md',
-  'APPEND_SYSTEM.md',
-  'AGENTS.md',
-  'extensions',
-  'skills',
-  'prompts',
-  'themes',
-  'npm',
-  'git',
-] as const
+/** Entries of `P` (outside the agent dir) mounted read-only when they exist, and quarantined when new. */
+export const PI_HOME_READONLY = PI_CONFIG_AND_CODE
 
 /** Dirs of `H` precreated 0700 when absent, so they are always mounted read-only (Codex does the same for plugins/skills/prompts/agents). */
 export const PI_HOST_DIRS = ['extensions', 'skills', 'prompts', 'themes', 'sessions'] as const

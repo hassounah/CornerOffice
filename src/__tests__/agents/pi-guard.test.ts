@@ -199,6 +199,13 @@ describe('what a session may not leave behind in ~/.pi/agent', () => {
     ['extensions', 'dir'],
     ['skills', 'dir'],
     ['npm', 'dir'],
+    ['hooks', 'dir'],
+    ['commands', 'dir'],
+    ['tools', 'dir'],
+    ['claude-plugins.json', 'file'],
+    ['CLAUDE.md', 'file'],
+    ['AGENTS.override.md', 'file'],
+    ['models.json', 'file'],
   ])('a new ~/.pi/%s (project-local .pi when Pi runs in the home dir) is quarantined', (name, kind) => {
     startBare()
     if (kind === 'dir') fs.mkdirSync(inP(name))
