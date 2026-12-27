@@ -27,6 +27,7 @@ import type { Mount } from '../../main/services/sandbox-spec'
 import { LEGACY_AGENT_ID } from '../../main/agents/descriptors'
 import type { AgentId } from '../../main/agents/descriptors'
 import { codexMounts, prepareCodexConfig } from '../../main/agents/codex/sandbox-config'
+import { piMounts, preparePiConfig } from '../../main/agents/pi/sandbox-config'
 import { planClaudeMounts as planMounts } from '../helpers/claude-mounts'
 import { resolveBuildContext, createSandboxImageService } from '../../main/services/sandbox-image'
 import { makeTmpDir, makeSimpleRepo, writeFile, commitAll, serviceEnvOverrides } from '../helpers/git-fixtures'
@@ -158,7 +159,8 @@ export async function createTestContainer(d: DockerRunner, identity: TestIdentit
   const slug = opts.slug ?? `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   const agentId = opts.agentId ?? LEGACY_AGENT_ID
   const c = containerName(slug, agentId)
-  const port = agentId === 'codex' ? 0 : (opts.port ?? testPort())
+  const hasChannel = agentId === LEGACY_AGENT_ID // only Claude has a channel; Codex and Pi get no port
+  const port = hasChannel ? (opts.port ?? testPort()) : 0
 
   let argv = createArgv({
     c,
@@ -166,7 +168,7 @@ export async function createTestContainer(d: DockerRunner, identity: TestIdentit
     uid: identity.uid,
     gid: identity.gid,
     agentId,
-    port: agentId === 'codex' ? null : port,
+    port: hasChannel ? port : null,
     home: identity.home,
     base: 'main',
     specHash: 'docker-suite-test',
@@ -417,6 +419,52 @@ export async function createCodexRig(d: DockerRunner, identity: TestIdentity, op
       await removeTestContainer(d, container.name)
       fs.rmSync(path.join(paths.sandboxStateRoot, slug), { recursive: true, force: true })
       fs.rmSync(paths.codexDir, { recursive: true, force: true })
+    },
+  }
+}
+
+export interface PiRig {
+  slug: string
+  container: TestContainer
+  /** The host side of `~/.pi/agent` (`H`). */
+  piAgentDir: string
+  /** `~/.corner-office/sandbox/<slug>`. */
+  state: string
+  cleanup: () => Promise<void>
+}
+
+export interface CreatePiRigOpts {
+  /** Files written into the host `~/.pi/agent` before prepare, relative to it. */
+  hostFiles?: Record<string, string>
+  /** `false`: no `models.json` is written (the default writes `{}`), for a host that has never configured models. */
+  models?: boolean
+}
+
+/** A Pi container created the way production creates one: the host `~/.pi/agent`, the real prepare and the real mounts (for C9). */
+export async function createPiRig(d: DockerRunner, identity: TestIdentity, opts: CreatePiRigOpts = {}): Promise<PiRig> {
+  const slug = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  const paths = sandboxPaths(identity.home)
+  fs.mkdirSync(paths.piAgentDir, { recursive: true, mode: 0o700 })
+  if (opts.models !== false) fs.writeFileSync(path.join(paths.piAgentDir, 'models.json'), '{}\n')
+  for (const [rel, content] of Object.entries(opts.hostFiles ?? {})) {
+    fs.mkdirSync(path.dirname(path.join(paths.piAgentDir, rel)), { recursive: true })
+    fs.writeFileSync(path.join(paths.piAgentDir, rel), content)
+  }
+
+  const prepared = preparePiConfig(paths, slug)
+  if (!prepared.ok) throw new Error(`pi rig prepare failed: ${prepared.detail}`)
+  const mounts: Mount[] = piMounts(paths, slug).map((m) => ({ ...m, provenance: 'app' }))
+  const container = await createTestContainer(d, identity, { slug, mounts, agentId: 'pi' })
+
+  return {
+    slug,
+    container,
+    piAgentDir: paths.piAgentDir,
+    state: path.join(paths.sandboxStateRoot, slug),
+    cleanup: async () => {
+      await removeTestContainer(d, container.name)
+      fs.rmSync(path.join(paths.sandboxStateRoot, slug), { recursive: true, force: true })
+      fs.rmSync(paths.piHome, { recursive: true, force: true })
     },
   }
 }

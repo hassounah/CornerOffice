@@ -158,8 +158,8 @@ describe('Dockerfile', () => {
     expect(dockerfile).toMatch(/^USER agent$/m)
   })
 
-  it('copies exactly the three sibling assets into /opt/co-sandbox', () => {
-    expect(dockerfile).toContain('COPY co-entrypoint.sh init-firewall.sh dnsmasq-base.conf /opt/co-sandbox/')
+  it('copies exactly the four sibling assets into /opt/co-sandbox (the Pi push guard is the fourth, #0043)', () => {
+    expect(dockerfile).toContain('COPY co-entrypoint.sh init-firewall.sh dnsmasq-base.conf co-pi-push-guard.ts /opt/co-sandbox/')
   })
 
   it('sets the entrypoint to co-entrypoint.sh by absolute path', () => {
@@ -189,8 +189,9 @@ describe('Dockerfile', () => {
     })
   })
 
-  it('installs corepack as its own package alongside nodejs-22 (Phase 0 fix: not bundled in Wolfi)', () => {
-    expect(dockerfile).toMatch(/apk add --no-cache nodejs-22 corepack && corepack enable/)
+  it('installs corepack as its own package (Phase 0 fix: not bundled in Wolfi), and nodejs-22 with npm always, for Pi (#0043)', () => {
+    expect(dockerfile).toMatch(/apk add --no-cache corepack && corepack enable/)
+    expect(dockerfile).toMatch(/uv bun nodejs-22 npm/)
   })
 
   it("scopes the setuid-strip's `|| true` to the find alone, not the whole user-creation chain (Phase 0 fix)", () => {

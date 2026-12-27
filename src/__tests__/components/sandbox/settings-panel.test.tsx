@@ -5,6 +5,7 @@ import { SandboxSettingsPanel } from '../../../renderer/components/sandbox/Sandb
 import { useSandboxStore } from '../../../renderer/stores/sandbox-store'
 import { useWorkspaceStore } from '../../../renderer/stores/workspace-store'
 import { LIVE_UPDATE_FAILURE_COPY } from '../../../renderer/utils/sandbox-copy'
+import { expectNoAxeViolations } from '../../helpers/a11y'
 import type { Workspace } from '@main/types/workspace'
 import type { BlockedEntry, SandboxEnvironment, SandboxSettingsView, SandboxStatus, SandboxSummary } from '@main/types/sandbox'
 
@@ -344,9 +345,17 @@ describe('Toolchains section', () => {
 
   it('reflects the saved toggles', () => {
     render(<SandboxSettingsPanel />)
-    expect(screen.getByRole('checkbox', { name: 'Node 22 + pnpm' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Package managers (pnpm, yarn)' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Go' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'build-base (C toolchain)' })).toBeChecked()
+  })
+
+  it('explains the package-manager toggle through aria-describedby, with no axe violations', async () => {
+    const { container } = render(<SandboxSettingsPanel />)
+    const box = screen.getByRole('checkbox', { name: 'Package managers (pnpm, yarn)' })
+    expect(box).toHaveAccessibleDescription('Node.js is always included because Pi needs it. This turns pnpm and yarn on or off.')
+    expect(screen.getByRole('checkbox', { name: 'Go' })).not.toHaveAttribute('aria-describedby')
+    await expectNoAxeViolations(container)
   })
 
   it('saves a toggle with the other two preserved', async () => {
@@ -469,9 +478,13 @@ describe('Toolchains section', () => {
     expect(api.updateSettings).not.toHaveBeenCalled()
   })
 
-  it('lists no Pi row while Pi has no sandbox half', () => {
+  it('lists Pi as always included now that Pi has a sandbox half', () => {
     render(<SandboxSettingsPanel />)
-    expect(screen.queryByRole('checkbox', { name: /^Pi\b/ })).toBeNull()
+    const box = screen.getByRole('checkbox', { name: /^Pi\b/ })
+    expect(box).toBeChecked()
+    expect(box).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.focus(box)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Always included')
   })
 
   it('has no native disabled input anywhere in the panel', () => {

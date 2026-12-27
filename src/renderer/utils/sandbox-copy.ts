@@ -273,7 +273,7 @@ export function imageUpdatedForAgentCopy(agentId?: string): string {
 }
 
 export const RECREATE_REASON_COPY: Record<RecreatePlan['reason'], string> = {
-  image: 'The sandbox image was updated.',
+  image: 'The sandbox image was updated with new tools.',
   'mount-plan': 'The folders shared with the sandbox changed.',
   port: "The sandbox's channel port changed.",
   'new-container': "This sandbox doesn't exist yet. Nothing will be removed.",

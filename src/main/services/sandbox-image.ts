@@ -52,7 +52,7 @@ export function resolveBuildContext(opts: ResolveBuildContextOptions): string {
 
 // ── Constants (step 2.3) ─────────────────────────────────────────────────
 
-/** Bumped whenever `resources/sandbox/*` changes in a way that should make every existing image `stale`, even if none of the four files' bytes moved (e.g. a semantic change the hash wouldn't otherwise catch). */
+/** Bumped whenever `resources/sandbox/*` changes in a way that should make every existing image `stale`, even if none of the asset files' bytes moved (e.g. a semantic change the hash wouldn't otherwise catch). */
 export const ASSET_VERSION = 1
 
 /** Agents installed in the image, written to its `co.sandbox.agents` label: every registered agent that has a sandbox half. */
@@ -61,7 +61,10 @@ export const IMAGE_AGENTS: readonly AgentId[] = AGENT_IDS.filter((id) => getHand
 /** A pre-Codex image has no `co.sandbox.agents` label: it holds Claude only. */
 const LEGACY_IMAGE_AGENTS: readonly string[] = ['claude']
 
-const ASSET_FILENAMES = ['Dockerfile', 'co-entrypoint.sh', 'dnsmasq-base.conf', 'init-firewall.sh'] as const
+const ASSET_FILENAMES = ['Dockerfile', 'co-entrypoint.sh', 'dnsmasq-base.conf', 'init-firewall.sh', 'co-pi-push-guard.ts'] as const
+
+/** The agent list as it enters the hash: sorted, so the registry's order never changes it. */
+const agentsPart = (agents: readonly string[]): string => `agents:${[...agents].sort().join(',')}`
 
 /** Output lines kept per build (`sandbox:buildProgress`, TRD §3.9.2). */
 const MAX_LOG_LINES = 500
@@ -186,26 +189,37 @@ function sortedExtraPackages(toolchains: SandboxImageToolchains): string[] {
   return [...(toolchains.extraPackages ?? [])].sort()
 }
 
-/** Cheap cache key for `computeBuildHash`: each asset's mtime and size plus the same build args and version. A change to any of them changes the key; the service also drops the cached hash when a build finishes, so correctness never rests on mtimes alone. */
-export async function buildHashSignature(ctx: string, identity: SandboxImageIdentity, toolchains: SandboxImageToolchains): Promise<string> {
+/** Cheap cache key for `computeBuildHash`: each asset's mtime and size plus the same build args, agent list and version. A change to any of them changes the key; the service also drops the cached hash when a build finishes, so correctness never rests on mtimes alone. */
+export async function buildHashSignature(
+  ctx: string,
+  identity: SandboxImageIdentity,
+  toolchains: SandboxImageToolchains,
+  agents: readonly string[] = IMAGE_AGENTS,
+): Promise<string> {
   const parts: string[] = []
   for (const filename of ASSET_FILENAMES) {
     const stat = await fs.promises.stat(path.join(ctx, filename))
     parts.push(`${filename}:${stat.mtimeMs}:${stat.size}`)
   }
   parts.push(`${toolchains.node}:${toolchains.go}:${toolchains.buildBase}:${identity.uid}:${identity.gid}:${identity.home}:${ASSET_VERSION}`)
+  parts.push(agentsPart(agents))
   const extra = sortedExtraPackages(toolchains)
   if (extra.length > 0) parts.push(`extra:${extra.join(',')}`)
   return parts.join('|')
 }
 
 /**
- * sha256 over the four asset files' bytes (in a fixed order), the sorted
- * build-arg values, and `ASSET_VERSION`. Always reads the files; the service
+ * sha256 over the asset files' bytes (in a fixed order), the sorted
+ * build-arg values, the sorted agent list, and `ASSET_VERSION`. Always reads the files; the service
  * layers a signature-keyed cache on top (`buildHashSignature`) for the hot
  * image-state path, and `runBuild` never uses it.
  */
-export async function computeBuildHash(ctx: string, identity: SandboxImageIdentity, toolchains: SandboxImageToolchains): Promise<string> {
+export async function computeBuildHash(
+  ctx: string,
+  identity: SandboxImageIdentity,
+  toolchains: SandboxImageToolchains,
+  agents: readonly string[] = IMAGE_AGENTS,
+): Promise<string> {
   const hash = crypto.createHash('sha256')
   for (const filename of ASSET_FILENAMES) {
     hash.update(await fs.promises.readFile(path.join(ctx, filename)))
@@ -221,6 +235,7 @@ export async function computeBuildHash(ctx: string, identity: SandboxImageIdenti
     ...(extra.length > 0 ? [`EXTRA_PACKAGES=${extra.join(' ')}`] : []),
   ].sort()
   hash.update(args.join('\n'))
+  hash.update(agentsPart(agents))
   hash.update(String(ASSET_VERSION))
   return hash.digest('hex')
 }

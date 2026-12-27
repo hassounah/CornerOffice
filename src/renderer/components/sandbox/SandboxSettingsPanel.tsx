@@ -277,8 +277,12 @@ function ImageSection({ skin, onRecreateNow }: SectionProps & { onRecreateNow?: 
 
 // ── Toolchains ──────────────────────────────────────────────────────────────
 
-const TOGGLEABLE: readonly { key: 'node' | 'go' | 'buildBase'; label: string }[] = [
-  { key: 'node', label: 'Node 22 + pnpm' },
+const TOGGLEABLE: readonly { key: 'node' | 'go' | 'buildBase'; label: string; help?: string }[] = [
+  {
+    key: 'node',
+    label: 'Package managers (pnpm, yarn)',
+    help: 'Node.js is always included because Pi needs it. This turns pnpm and yarn on or off.',
+  },
   { key: 'go', label: 'Go' },
   { key: 'buildBase', label: 'build-base (C toolchain)' },
 ]
@@ -316,11 +320,16 @@ function ToolchainsSection({ skin }: SectionProps): React.ReactElement {
   return (
     <Section skin={skin} title="Toolchains">
       <ul className="space-y-1">
-        {TOGGLEABLE.map(({ key, label }) => (
+        {TOGGLEABLE.map(({ key, label, help }) => (
           <li key={key}>
             {settings ? (
               <label className="inline-flex items-center gap-2">
-                <input type="checkbox" checked={settings.toolchains[key]} onChange={(e) => toggle(key, e.target.checked)} />
+                <input
+                  type="checkbox"
+                  checked={settings.toolchains[key]}
+                  aria-describedby={help && `toolchain-help-${key}`}
+                  onChange={(e) => toggle(key, e.target.checked)}
+                />
                 {label}
               </label>
             ) : (
@@ -335,6 +344,11 @@ function ToolchainsSection({ skin }: SectionProps): React.ReactElement {
                   </span>
                 )}
               </DisabledReason>
+            )}
+            {help && (
+              <p id={`toolchain-help-${key}`} className={MUTED}>
+                {help}
+              </p>
             )}
           </li>
         ))}

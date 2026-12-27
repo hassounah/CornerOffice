@@ -1,0 +1,74 @@
+name: Sandbox image
+
+# Builds the sandbox image and runs the Docker smoke tests (image, Pi, Codex, firewall). Never `pull_request_target`:
+# this runs the pull request's own code, so it gets no secrets and a read-only token.
+on:
+  pull_request:
+    paths:
+      - "resources/sandbox/**"
+      - "src/main/services/sandbox-image.ts"
+      - "src/main/services/sandbox-spec.ts"
+      - "src/__tests__/docker/**"
+      - ".github/workflows/sandbox-image.yml"
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: sandbox-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Build and smoke-test the sandbox image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The Docker tests skip themselves without a usable daemon, which would leave the job green having tested nothing.
+      - name: Require a working Docker daemon
+        run: |
+          docker version
+          docker info
+
+      - name: Docker tests
+        env:
+          CO_DOCKER_TESTS: "1"
+        run: >-
+          pnpm test:docker
+          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/docker-tests.json"
+          src/__tests__/docker/image.test.ts
+          src/__tests__/docker/pi.test.ts
+          src/__tests__/docker/codex.test.ts
+          src/__tests__/docker/firewall.test.ts
+
+      # Every file must have run something; firewall.test.ts has one known host-dependent skip, so skips alone are fine.
+      - name: Fail if a Docker test file ran nothing
+        run: |
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP + "/docker-tests.json", "utf8"));
+            const empty = r.testResults.filter((f) => !f.assertionResults.some((t) => t.status === "passed"));
+            if (r.testResults.length !== 4 || empty.length > 0) {
+              console.error("Docker tests did not run: " + (empty.map((f) => f.name).join(", ") || r.testResults.length + " files"));
+              process.exit(1);
+            }
+          '
