@@ -11,6 +11,7 @@ import {
   removeTestContainer,
   removeTestImage,
   execAsArgv,
+  execAsRootArgv,
 } from './helpers'
 import type { TestIdentity, TestContainer } from './helpers'
 import type { DockerRunner } from '../../main/services/docker-runner'
@@ -313,6 +314,107 @@ describe.skipIf(!process.env.CO_DOCKER_TESTS || !dockerOk())('firewall — TRD �
       } finally {
         await removeTestContainer(d, loopbackContainer.name)
       }
+    })
+  })
+
+  // ── E1 (#0043): the `lan` flag, the strict line parser and the link-local block ──
+
+  describe('#0043 E1 — the lan flag, line parsing and the link-local block', () => {
+    let container: TestContainer
+    const rootSh = (script: string): string[] => execAsRootArgv(container.name, ['/bin/sh', '-c', script])
+    const init = (lines: readonly string[], allowExit: number[] = []) =>
+      d.run(firewallInitArgv(container.name, 'allowlist'), { stdin: lines.join('\n'), timeoutMs: 30_000, allowExit })
+    const rules = async (): Promise<string> => (await d.run(execAsRootArgv(container.name, ['iptables-nft', '-S', 'OUTPUT']))).stdout
+    const allowConf = async (): Promise<string> => (await d.run(execAsRootArgv(container.name, ['cat', '/run/co/allow.conf']))).stdout
+    const ipsetList = async (): Promise<string> => (await d.run(execAsRootArgv(container.name, ['ipset', 'list', 'co-allow4']))).stdout
+
+    beforeAll(async () => {
+      await buildTestImage(d, identity)
+      container = await createTestContainer(d, identity)
+      // A stub upstream on 127.0.0.2 (loopback is ACCEPTed by the OUTPUT chain) that answers private and link-local
+      // addresses for three names, and a fixed public address for api.anthropic.com (which the self-check resolves).
+      // It never talks to the network. It is a renamed copy of dnsmasq so init-firewall's `pkill -x dnsmasq` leaves it alone.
+      await d.run(
+        rootSh(
+          [
+            'set -e',
+            'cp "$(command -v dnsmasq)" /tmp/co-stubdns',
+            '/tmp/co-stubdns --user=root --port=53 --listen-address=127.0.0.2 --bind-interfaces --no-hosts --no-resolv' +
+              ' --address=/api.anthropic.com/160.79.104.10' +
+              ' --address=/gpu-box.lan/192.168.1.50 --address=/plain.lan/192.168.1.51 --address=/meta.lan/169.254.169.254',
+            'mkdir -p /run/co && chmod 0700 /run/co',
+            'echo 127.0.0.2 > /run/co/upstream',
+          ].join('\n'),
+        ),
+        { timeoutMs: 30_000 },
+      )
+    }, 5 * 60_000)
+
+    afterAll(async () => {
+      if (container) await removeTestContainer(d, container.name)
+    }, 30_000)
+
+    it('a lan line writes rebind-domain-ok for its name, and a plain line does not', async () => {
+      await init([...BASE_ALLOWLIST, 'gpu-box.lan lan', 'plain.lan'])
+      const conf = await allowConf()
+      expect(conf).toContain('rebind-domain-ok=/gpu-box.lan/')
+      expect(conf).toContain('ipset=/gpu-box.lan/co-allow4')
+      expect(conf).toContain('ipset=/plain.lan/co-allow4')
+      expect(conf).not.toContain('rebind-domain-ok=/plain.lan/')
+      expect(conf).not.toContain('rebind-domain-ok=/api.anthropic.com/')
+    })
+
+    it('a lan name that resolves privately lands in co-allow4; the same answer without lan is dropped', async () => {
+      await init([...BASE_ALLOWLIST, 'gpu-box.lan lan', 'plain.lan'])
+      const lan = await d.run(execAsArgv(container.name, identity, ['dig', '+time=3', '+tries=1', '+short', '@127.0.0.1', 'A', 'gpu-box.lan']))
+      expect(lan.stdout.trim()).toBe('192.168.1.50')
+      const plain = await d.run(execAsArgv(container.name, identity, ['dig', '+time=3', '+tries=1', '+short', '@127.0.0.1', 'A', 'plain.lan']))
+      expect(plain.stdout.trim()).not.toContain('192.168.1.51')
+      const set = await ipsetList()
+      expect(set).toContain('192.168.1.50')
+      expect(set).not.toContain('192.168.1.51')
+    })
+
+    it('169.254.169.254 is rejected even when an allowlisted lan name resolves to it', async () => {
+      await init([...BASE_ALLOWLIST, 'meta.lan lan'])
+      const resolved = await d.run(execAsArgv(container.name, identity, ['dig', '+time=3', '+tries=1', '+short', '@127.0.0.1', 'A', 'meta.lan']))
+      expect(resolved.stdout.trim()).toBe('169.254.169.254')
+      expect(await ipsetList()).toContain('169.254.169.254')
+      // The name resolved and sits in the allow set (above), so only the link-local REJECT can stop curl: exit 7, not a timeout.
+      await curlBlocked(d, container, identity, 'http://meta.lan/', 7)
+      const all = await rules()
+      expect(all.indexOf('-d 169.254.0.0/16')).toBeGreaterThan(-1)
+      expect(all.indexOf('-d 169.254.0.0/16')).toBeLessThan(all.indexOf('--match-set co-allow4 dst'))
+    })
+
+    it('leading and trailing spaces and tabs around a flagged line are accepted', async () => {
+      await init([...BASE_ALLOWLIST, '  gpu-box.lan \t lan\t ', '\tplain.lan  '])
+      const conf = await allowConf()
+      expect(conf).toContain('rebind-domain-ok=/gpu-box.lan/')
+      expect(conf).not.toContain('rebind-domain-ok=/plain.lan/')
+    })
+
+    it.each([
+      ['another flag', [...BASE_ALLOWLIST, 'gpu-box.lan wan']],
+      ['an upper-case flag', [...BASE_ALLOWLIST, 'gpu-box.lan LAN']],
+      ['a third token', [...BASE_ALLOWLIST, 'gpu-box.lan lan extra']],
+      ['a third token after an empty flag slot', [...BASE_ALLOWLIST, 'gpu-box.lan  \t  x y']],
+      ['a line of 261 characters', [...BASE_ALLOWLIST, `${'a'.repeat(240)}.com${' '.repeat(17)}`]],
+      ['a flag with no domain', [...BASE_ALLOWLIST, ' lan']],
+    ])('%s exits 2 before any rule or config changes', async (_name, lines) => {
+      await init([...BASE_ALLOWLIST, 'gpu-box.lan lan'])
+      const rulesBefore = await rules()
+      const confBefore = await allowConf()
+
+      const result = await init(lines, [2])
+
+      expect(result.exitCode).toBe(2)
+      expect(await rules()).toBe(rulesBefore)
+      expect(await allowConf()).toBe(confBefore)
+      // Still enforced: the previously allowed name resolves (control) and an unlisted one is refused.
+      const control = await d.run(execAsArgv(container.name, identity, ['dig', '+time=3', '+tries=1', '+short', '@127.0.0.1', 'A', 'gpu-box.lan']))
+      expect(control.stdout.trim()).toBe('192.168.1.50')
+      expect(await dnsStatus(d, container, identity, 'example.org')).toBe('REFUSED')
     })
   })
 

@@ -51,25 +51,38 @@ if [ "$MODE" = open ]; then
   exit 0
 fi
 
-# 4a. Read and validate domains before touching any rule.
+# 4a. Read and validate domains before touching any rule. A line is `<domain>` or `<domain> lan`: the `lan` flag lets
+# the name resolve to a private address (4b). The whole line is capped, then split on whitespace; anything else exits 2.
 DOMAIN_RE='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 DOMAINS=()
+LAN_DOMAINS=()
 N=0
 while IFS= read -r line || [ -n "$line" ]; do
   N=$((N + 1))
   if [ "$N" -gt 500 ]; then echo "init-firewall: more than 500 domains" >&2; exit 2; fi
-  if [ "${#line}" -gt 253 ] || ! [[ "$line" =~ $DOMAIN_RE ]]; then
+  if [ "${#line}" -gt 260 ]; then echo "init-firewall: line $N is too long" >&2; exit 2; fi
+  D=""; F=""; REST=""
+  read -r D F REST <<< "$line" || true
+  if [ "${#D}" -gt 253 ] || ! [[ "$D" =~ $DOMAIN_RE ]]; then
     echo "init-firewall: invalid domain on line $N" >&2
     exit 2
   fi
-  DOMAINS+=("$line")
+  if [ -n "$REST" ] || { [ -n "$F" ] && [ "$F" != lan ]; }; then
+    echo "init-firewall: invalid flag on line $N" >&2
+    exit 2
+  fi
+  DOMAINS+=("$D")
+  if [ "$F" = lan ]; then LAN_DOMAINS+=("$D"); fi
 done
 
-# 4b. dnsmasq allow config.
+# 4b. dnsmasq allow config. A `lan` name may answer with a private address (`stop-dns-rebind` is otherwise on).
 : > "$STATE/allow.conf.tmp"
 for D in "${DOMAINS[@]}"; do
   for U in "${UPSTREAM[@]}"; do echo "server=/$D/$U" >> "$STATE/allow.conf.tmp"; done
   echo "ipset=/$D/co-allow4" >> "$STATE/allow.conf.tmp"
+done
+for D in "${LAN_DOMAINS[@]}"; do
+  echo "rebind-domain-ok=/$D/" >> "$STATE/allow.conf.tmp"
 done
 chmod 0644 "$STATE/allow.conf.tmp"
 mv "$STATE/allow.conf.tmp" "$STATE/allow.conf"
@@ -96,6 +109,9 @@ for U in "${UPSTREAM[@]}"; do
   iptables-nft -A OUTPUT -d "$U" -p udp --dport 53 -m owner --uid-owner codns -j ACCEPT
   iptables-nft -A OUTPUT -d "$U" -p tcp --dport 53 -m owner --uid-owner codns -j ACCEPT
 done
+# Link-local (cloud metadata, 169.254.169.254) is never reachable, even when an allowlisted name resolves there. The
+# host and bridge gateway stay reachable on purpose: that is how a model on your own network is used.
+iptables-nft -A OUTPUT -d 169.254.0.0/16 -j REJECT --reject-with icmp-admin-prohibited
 iptables-nft -A OUTPUT -m set --match-set co-allow4 dst -j ACCEPT
 iptables-nft -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
 iptables-nft -P OUTPUT DROP

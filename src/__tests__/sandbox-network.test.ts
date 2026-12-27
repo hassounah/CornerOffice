@@ -38,6 +38,7 @@ interface Rig {
   service: SandboxNetworkService
   running: Set<string>
   lists: Map<string, string[]>
+  users: Map<string, string[]>
   pushes: { slug: string; entries: BlockedEntry[] }[]
   notified: string[]
   statuses: { slug: string; status: string }[]
@@ -52,6 +53,7 @@ function makeRig(overrides: Partial<SandboxNetworkDeps> = {}, docker: DockerRunn
     ['a', ['github.com']],
     ['b', ['npmjs.org']],
   ])
+  const users = new Map<string, string[]>()
   const pushes: Rig['pushes'] = []
   const notified: string[] = []
   const statuses: Rig['statuses'] = []
@@ -60,6 +62,7 @@ function makeRig(overrides: Partial<SandboxNetworkDeps> = {}, docker: DockerRunn
     docker,
     now: () => clock.t,
     effectiveAllowlist: (slug) => lists.get(slug) ?? [],
+    userAllowlist: (slug) => users.get(slug) ?? [],
     isLiveAllowlistSession: (slug) => running.has(slug),
     onBlocked: (slug, entries) => pushes.push({ slug, entries }),
     notifyBlocked: (slug) => notified.push(slug),
@@ -67,7 +70,7 @@ function makeRig(overrides: Partial<SandboxNetworkDeps> = {}, docker: DockerRunn
     onPollerStopped: (slug) => stopped.push(slug),
     ...overrides,
   })
-  return { docker: docker as FakeDockerRunner, service, running, lists, pushes, notified, statuses, stopped, clock }
+  return { docker: docker as FakeDockerRunner, service, running, lists, users, pushes, notified, statuses, stopped, clock }
 }
 
 function pollCalls(docker: FakeDockerRunner, slug = 'a'): readonly string[][] {
@@ -236,6 +239,100 @@ function gatedDocker(): { docker: DockerRunner; fake: FakeDockerRunner; release:
   }
   return { docker, fake, release: () => waiters.shift()?.(), active, started }
 }
+
+describe('flagged list and the old-image fallback (runFirewallInit)', () => {
+  const OLD_IMAGE = { kind: 'failed' as const, exitCode: 2, stderrTail: 'init-firewall: invalid domain on line 3' }
+  const FALLBACK_LOG = "[sandbox-network] a: the container's firewall predates LAN support; LAN names need an image rebuild"
+
+  /** A firewall that predates the flag: it refuses any stdin with a `lan` line, with `error`. */
+  function oldFirewall(error: typeof OLD_IMAGE): { docker: DockerRunner; stdins: string[] } {
+    const stdins: string[] = []
+    const docker: DockerRunner = {
+      binary: () => ({ available: true, absPath: '/usr/bin/docker' }),
+      run: async (_args, opts) => {
+        stdins.push(opts?.stdin ?? '')
+        if (/ lan$/m.test(opts?.stdin ?? '')) throw new DockerError(error.kind, { exitCode: error.exitCode, stderrTail: error.stderrTail })
+        return { stdout: '', stderr: '', exitCode: 0 }
+      },
+      stream: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
+    }
+    return { docker, stdins }
+  }
+
+  it('the live update sends the flagged list: user entries `lan`, the rest plain', async () => {
+    const rig = makeRig()
+    rig.lists.set('a', ['github.com', 'gpu-box.lan'])
+    rig.users.set('a', ['gpu-box.lan'])
+
+    rig.service.onSettingsChanged(['a'])
+    await vi.advanceTimersByTimeAsync(LIVE_UPDATE_DEBOUNCE_MS)
+
+    expect(firewallCalls(rig.docker)[0].opts?.stdin).toBe('github.com\ngpu-box.lan lan')
+  })
+
+  it('an old firewall: the live update retries once with the plain list, logs at info, and reports ok', async () => {
+    const { docker, stdins } = oldFirewall(OLD_IMAGE)
+    const rig = makeRig({}, docker)
+    rig.lists.set('a', ['github.com', 'gpu-box.lan'])
+    rig.users.set('a', ['gpu-box.lan'])
+
+    rig.service.onSettingsChanged(['a'])
+    await vi.advanceTimersByTimeAsync(LIVE_UPDATE_DEBOUNCE_MS)
+
+    expect(stdins).toEqual(['github.com\ngpu-box.lan lan', 'github.com\ngpu-box.lan'])
+    expect(mockLog.info).toHaveBeenCalledWith(FALLBACK_LOG)
+    expect(rig.statuses).toEqual([{ slug: 'a', status: 'ok' }])
+  })
+
+  it.each([
+    ['exit 2 with other stderr', { ...OLD_IMAGE, stderrTail: 'init-firewall: bad domain' }],
+    ['another exit code', { ...OLD_IMAGE, exitCode: 1 }],
+  ])('%s: no retry, and the update reports failed', async (_name, error) => {
+    const { docker, stdins } = oldFirewall(error)
+    const rig = makeRig({}, docker)
+    rig.lists.set('a', ['gpu-box.lan'])
+    rig.users.set('a', ['gpu-box.lan'])
+
+    rig.service.onSettingsChanged(['a'])
+    await vi.advanceTimersByTimeAsync(LIVE_UPDATE_DEBOUNCE_MS)
+
+    expect(stdins).toHaveLength(1)
+    expect(mockLog.info).not.toHaveBeenCalledWith(FALLBACK_LOG)
+    expect(rig.statuses).toEqual([{ slug: 'a', status: 'failed' }])
+  })
+
+  it('no `lan` line sent: the same error is not retried', async () => {
+    const rig = makeRig()
+    rig.docker.script(['exec'], { error: OLD_IMAGE })
+
+    rig.service.onSettingsChanged(['a'])
+    await vi.advanceTimersByTimeAsync(LIVE_UPDATE_DEBOUNCE_MS)
+
+    expect(firewallCalls(rig.docker)).toHaveLength(1)
+    expect(rig.statuses).toEqual([{ slug: 'a', status: 'failed' }])
+  })
+
+  it('a failing retry reports failed (the plain list also failed)', async () => {
+    const stdins: string[] = []
+    const docker: DockerRunner = {
+      binary: () => ({ available: true, absPath: '/usr/bin/docker' }),
+      run: async (_args, opts) => {
+        stdins.push(opts?.stdin ?? '')
+        throw new DockerError('failed', { exitCode: stdins.length === 1 ? 2 : 1, stderrTail: stdins.length === 1 ? OLD_IMAGE.stderrTail : 'boom' })
+      },
+      stream: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
+    }
+    const rig = makeRig({}, docker)
+    rig.lists.set('a', ['gpu-box.lan'])
+    rig.users.set('a', ['gpu-box.lan'])
+
+    rig.service.onSettingsChanged(['a'])
+    await vi.advanceTimersByTimeAsync(LIVE_UPDATE_DEBOUNCE_MS)
+
+    expect(stdins).toHaveLength(2)
+    expect(rig.statuses).toEqual([{ slug: 'a', status: 'failed' }])
+  })
+})
 
 describe('live update serialization', () => {
   it('overlapping changes run one at a time and coalesce into one re-run with the latest list', async () => {
