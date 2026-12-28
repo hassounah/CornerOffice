@@ -5,6 +5,10 @@ import { unwrapIpc } from '../../utils/ipc'
 import { isFoundOnHost } from '../../utils/host-availability'
 import { AGENT_DESCRIPTORS, LEGACY_AGENT_ID } from '@main/agents/descriptors'
 import type { AgentDescriptor } from '@main/agents/types'
+import { CopyCommand } from '../sandbox/CopyCommand'
+
+const COPY_BUTTON_CLASS =
+  'ml-1 px-2 py-0.5 rounded-md text-xs font-medium bg-stone-800/60 border border-stone-700/40 text-co-text-secondary hover:text-co-text-primary transition-colors'
 
 const NOT_INSTALLED: PluginStatusType = { installed: false, meetsMinimumVersion: false, eventsEnabled: false }
 
@@ -76,10 +80,12 @@ async function loadStatuses(): Promise<LoadedStatuses> {
 }
 
 /** One row for an agent other than Claude: shown only when the agent is found on the host, because the plugin is only useful then. */
-function AgentPluginRow({ descriptor, status }: { descriptor: AgentDescriptor; status: PluginStatusType }): React.ReactElement {
+export function AgentPluginRow({ descriptor, status }: { descriptor: AgentDescriptor; status: PluginStatusType }): React.ReactElement {
   const headingId = `plugin-row-${descriptor.id}`
+  const note = descriptor.plugin?.note
+  const installGroups = descriptor.plugin?.installGroups
   // An agent with no published plugin has nothing to install: "Not installed" would promise a remedy that does not exist.
-  const unpublished = !status.installed && descriptor.plugin?.installCommands.length === 0
+  const unpublished = !status.installed && descriptor.plugin?.installCommands.length === 0 && !installGroups
   const styles = unpublished ? UNPUBLISHED_BADGE_STYLE : PLUGIN_BADGE_STYLES[pluginBadgeVariant(status)]
   return (
     <div className="mb-4" role="group" aria-labelledby={headingId} data-testid={`plugin-row-${descriptor.id}`}>
@@ -94,18 +100,30 @@ function AgentPluginRow({ descriptor, status }: { descriptor: AgentDescriptor; s
         {styles.label}
       </span>
       {status.installed && status.version && <span className="ml-3 text-sm text-co-text-muted">v{status.version}</span>}
+      {note && <p className="text-sm text-co-text-muted mt-2">{note}</p>}
       {!status.installed && (
         <div className="mt-2">
           <p className="text-sm text-co-text-muted">
-            No Corner Office plugin for {descriptor.displayName} found. Sessions work, but activity tracking and idle alerts are off for{' '}
+            No Corner Office plugin for {descriptor.displayName} found. Sessions work, but activity tracking{note ? ' is' : ' and idle alerts are'} off for{' '}
             {descriptor.displayName}.
           </p>
           {descriptor.plugin && <p className="text-sm text-co-text-muted mt-1">{descriptor.plugin.nextStep}</p>}
-          {descriptor.plugin?.installCommands.map((command) => (
-            <code key={command} className="block font-mono text-sm text-amber-300 bg-black/30 rounded px-2 py-1.5 mt-1.5">
-              {command}
-            </code>
-          ))}
+          {installGroups
+            ? installGroups.map((group) => {
+                const text = group.commands.join('\n')
+                return (
+                  <div key={group.label} className="mt-2">
+                    <p className="text-sm text-co-text-secondary">{group.label}</p>
+                    <pre className="block font-mono text-sm text-amber-300 bg-black/30 rounded px-2 py-1.5 mt-1 whitespace-pre-wrap">{text}</pre>
+                    <CopyCommand command={text} label={`${group.label} commands`} showCommand={false} buttonClass={COPY_BUTTON_CLASS} />
+                  </div>
+                )
+              })
+            : descriptor.plugin?.installCommands.map((command) => (
+                <code key={command} className="block font-mono text-sm text-amber-300 bg-black/30 rounded px-2 py-1.5 mt-1.5">
+                  {command}
+                </code>
+              ))}
         </div>
       )}
     </div>

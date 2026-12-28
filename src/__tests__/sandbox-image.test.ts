@@ -69,13 +69,13 @@ describe('resolveBuildContext', () => {
 // D15, UX-C)
 // ---------------------------------------------------------------------------
 
-const ASSET_FILENAMES = ['Dockerfile', 'co-entrypoint.sh', 'dnsmasq-base.conf', 'init-firewall.sh']
+const ASSET_FILENAMES = ['Dockerfile', 'co-entrypoint.sh', 'dnsmasq-base.conf', 'init-firewall.sh', 'co-pi-push-guard.ts']
 
 function mkTmp(prefix: string): string {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
 }
 
-/** A real on-disk build context with the four asset files, so computeBuildHash's real fs.readFile calls have something to read. */
+/** A real on-disk build context with the asset files, so computeBuildHash's real fs.readFile calls have something to read. */
 function makeCtx(overrides: Record<string, string> = {}): string {
   const ctx = mkTmp('co-image-ctx-')
   for (const filename of ASSET_FILENAMES) {
@@ -190,6 +190,37 @@ describe('computeBuildHash', () => {
     const sigWithList = await buildHashSignature(ctx, IDENTITY, { ...TOOLCHAINS, extraPackages: ['xvfb', 'glib'] })
     expect(sigWithList).not.toBe(sig)
     expect(await buildHashSignature(ctx, IDENTITY, { ...TOOLCHAINS, extraPackages: ['glib', 'xvfb'] })).toBe(sigWithList)
+  })
+
+  it('changes with the bytes of co-pi-push-guard.ts', async () => {
+    const h1 = await computeBuildHash(makeCtx(), IDENTITY, TOOLCHAINS)
+    const h2 = await computeBuildHash(makeCtx({ 'co-pi-push-guard.ts': 'a different guard' }), IDENTITY, TOOLCHAINS)
+    expect(h2).not.toBe(h1)
+  })
+
+  it('changes with the IMAGE_AGENTS membership, in the hash and in the signature', async () => {
+    const ctx = makeCtx()
+    const two = await computeBuildHash(ctx, IDENTITY, TOOLCHAINS, ['claude', 'codex'])
+    const three = await computeBuildHash(ctx, IDENTITY, TOOLCHAINS, ['claude', 'codex', 'pi'])
+    expect(three).not.toBe(two)
+    expect(await buildHashSignature(ctx, IDENTITY, TOOLCHAINS, ['claude', 'codex', 'pi'])).not.toBe(
+      await buildHashSignature(ctx, IDENTITY, TOOLCHAINS, ['claude', 'codex']),
+    )
+  })
+
+  it('does not depend on the order of IMAGE_AGENTS (BE-9)', async () => {
+    const ctx = makeCtx()
+    expect(await computeBuildHash(ctx, IDENTITY, TOOLCHAINS, ['pi', 'claude', 'codex'])).toBe(
+      await computeBuildHash(ctx, IDENTITY, TOOLCHAINS, ['claude', 'codex', 'pi']),
+    )
+    expect(await buildHashSignature(ctx, IDENTITY, TOOLCHAINS, ['pi', 'claude', 'codex'])).toBe(
+      await buildHashSignature(ctx, IDENTITY, TOOLCHAINS, ['claude', 'codex', 'pi']),
+    )
+  })
+
+  it('defaults to the registry IMAGE_AGENTS', async () => {
+    const ctx = makeCtx()
+    expect(await computeBuildHash(ctx, IDENTITY, TOOLCHAINS)).toBe(await computeBuildHash(ctx, IDENTITY, TOOLCHAINS, IMAGE_AGENTS))
   })
 
   it('covers the WITH_NODE=0/WITH_GO=0/WITH_BUILD=0 branches (all toolchains off)', async () => {
@@ -394,7 +425,7 @@ describe('build(): agents label', () => {
     const args = docker.calls.find((c) => c.args[0] === 'build')?.args ?? []
     expect(args).toContain(`${LABEL.agents}=${IMAGE_AGENTS.join(',')}`)
     expect(args.some((a) => a.startsWith('CODEX_'))).toBe(false)
-    expect(IMAGE_AGENTS).toEqual(['claude', 'codex'])
+    expect(IMAGE_AGENTS).toEqual(['claude', 'codex', 'pi'])
   })
 })
 

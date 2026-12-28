@@ -47,6 +47,10 @@ export interface SandboxPaths {
   claudeDir: string
   /** `<realHome>/.codex` — Codex's home (`H`), read-write mount source for a Codex sandbox (#0037 D6/D8). */
   codexDir: string
+  /** `<realHome>/.pi` — Pi's home, read-write mount source for a Pi sandbox (#0043). */
+  piHome: string
+  /** `<realHome>/.pi/agent` — Pi's agent dir inside `piHome` (sign-in, models, settings). */
+  piAgentDir: string
   /** `<realHome>/.claude.json` — single-file read-write bind mount. */
   claudeJson: string
   /** `<realHome>/.claude/settings.json` — host original; a sanitized per-sandbox copy is mounted over it read-only. */
@@ -115,6 +119,8 @@ export function sandboxPaths(realHome: string, coHomeDir: string = coHomeOr(path
   const sandboxStateRoot = path.join(coHomeDir, 'sandbox')
   const claudeDir = path.join(realHome, '.claude')
   const codexDir = path.join(realHome, '.codex')
+  const piHome = path.join(realHome, '.pi')
+  const piAgentDir = path.join(piHome, 'agent')
   const claudeJson = path.join(realHome, '.claude.json')
   const claudeSettings = path.join(claudeDir, 'settings.json')
   const claudeMd = path.join(claudeDir, 'CLAUDE.md')
@@ -128,6 +134,8 @@ export function sandboxPaths(realHome: string, coHomeDir: string = coHomeOr(path
     sandboxStateRoot,
     claudeDir,
     codexDir,
+    piHome,
+    piAgentDir,
     claudeJson,
     claudeSettings,
     claudeMd,

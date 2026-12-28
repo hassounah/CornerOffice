@@ -69,6 +69,12 @@ describe('applySessionStart', () => {
     expect(result.last?.location).toBe('sandbox')
   })
 
+  it('records pi as pi for a host start', () => {
+    const result = applySessionStart(EMPTY, start({ agentId: 'pi', location: 'host', permissionMode: 'default' }), KNOWN)
+    expect(result.workspaces['ws-a'].agentId).toBe('pi')
+    expect(result.last?.agentId).toBe('pi')
+  })
+
   it('skips a fallback agent and a fallback permission mode', () => {
     const current = file({ last: SANDBOX_CHOICE, workspaces: { 'ws-a': SANDBOX_CHOICE } })
     const result = applySessionStart(

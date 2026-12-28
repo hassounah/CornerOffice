@@ -231,7 +231,7 @@ describe('Delete', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('Delete the sandbox?')
     expect(dialog).toHaveTextContent(
-      'Deletes the sandbox worktree and its Claude Code and Codex containers. Your Codex sign-in stays on this computer.',
+      'Deletes the sandbox worktree and its Claude Code, Codex and Pi containers. Your Codex and Pi sign-in stays on this computer.',
     )
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(dialog).not.toHaveTextContent('will be lost')

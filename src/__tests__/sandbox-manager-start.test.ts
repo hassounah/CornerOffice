@@ -7,6 +7,8 @@ import { ensure, resolveBase, identity as realIdentity } from '../main/services/
 import type { EnsureResult } from '../main/services/sandbox-worktree'
 import { containerName, LABEL, FIREWALL_INIT_TIMEOUT_MS } from '../main/services/sandbox-spec'
 import type { SandboxImageService } from '../main/services/sandbox-image'
+import { DockerError } from '../main/services/docker-runner'
+import type { DockerResult, DockerRunOpts, DockerRunner } from '../main/services/docker-runner'
 import { claudeConfigDetail } from '../main/types/claude-config'
 import { HANDLERS } from '../main/agents/registry'
 import { cleanupHarness, setup, prepareRepo, IMAGE_ID, PORT_CONFLICT_ERROR, fakeImage } from './helpers/sandbox-session-harness'
@@ -425,6 +427,86 @@ describe('startSession', () => {
     expect(execCall?.args).toContain('allowlist')
     expect(execCall?.opts?.stdin).toBeTruthy()
     expect((execCall?.opts?.stdin ?? '').split('\n').length).toBeGreaterThan(1)
+  })
+
+  describe('the flagged allowlist (LAN names)', () => {
+    const OLD_FIREWALL = { kind: 'failed' as const, exitCode: 2, stderrTail: 'init-firewall: invalid domain on line 12' }
+
+    /** A docker whose firewall predates the `lan` flag (or fails some other way) for any stdin that holds a `lan` line. */
+    function firewallThatRejectsLan(h: ReturnType<typeof setup>, error: typeof OLD_FIREWALL): DockerRunner {
+      return {
+        binary: () => h.docker.binary(),
+        run: async (args: readonly string[], opts?: DockerRunOpts): Promise<DockerResult> => {
+          if (args[0] === 'exec' && args.includes('allowlist') && / lan$/m.test(opts?.stdin ?? '')) {
+            await h.docker.run(args, opts) // recorded
+            throw new DockerError(error.kind, { exitCode: error.exitCode, stderrTail: error.stderrTail })
+          }
+          return h.docker.run(args, opts)
+        },
+        stream: (args, onLine, signal) => h.docker.stream(args, onLine, signal),
+      }
+    }
+    const firewallStdins = (h: ReturnType<typeof setup>): string[] =>
+      h.docker.calls.filter((c) => c.args[0] === 'exec' && c.args.includes('allowlist')).map((c) => c.opts?.stdin ?? '')
+
+    it('sends a user entry flagged `lan` and the defaults plain', async () => {
+      sandboxSettings.disabled = false
+      const h = setup()
+      prepareRepo(h)
+      h.sandboxConfig.globalAllowlist = ['gpu-box.lan']
+      const manager = createSandboxManager(h.makeDeps())
+
+      expect((await manager.startSession(h.opts())).ok).toBe(true)
+
+      const [stdin] = firewallStdins(h)
+      expect(stdin.split('\n')).toContain('gpu-box.lan lan')
+      expect(stdin.split('\n')).toContain('api.anthropic.com')
+      expect(stdin).not.toContain('api.anthropic.com lan')
+    })
+
+    it('an image whose firewall predates the flag: one retry with the plain list, the start goes on, and it is logged', async () => {
+      sandboxSettings.disabled = false
+      const h = setup()
+      prepareRepo(h)
+      h.sandboxConfig.globalAllowlist = ['gpu-box.lan']
+      const manager = createSandboxManager(h.makeDeps({ docker: firewallThatRejectsLan(h, OLD_FIREWALL) }))
+
+      const result = await manager.startSession(h.opts())
+
+      expect(result.ok).toBe(true)
+      const stdins = firewallStdins(h)
+      expect(stdins).toHaveLength(2)
+      expect(stdins[0]).toContain('gpu-box.lan lan')
+      expect(stdins[1]).not.toMatch(/ lan/)
+      expect(stdins[1].split('\n')).toContain('gpu-box.lan')
+      expect(h.terminal.spawnCalls).toHaveLength(1)
+    })
+
+    it.each([
+      ['exit 2 with other stderr', { ...OLD_FIREWALL, stderrTail: 'init-firewall: bad domain' }],
+      ['another exit code', { ...OLD_FIREWALL, exitCode: 1 }],
+    ])('%s: no retry, and the start fails closed', async (_name, error) => {
+      sandboxSettings.disabled = false
+      const h = setup()
+      prepareRepo(h)
+      h.sandboxConfig.globalAllowlist = ['gpu-box.lan']
+      const manager = createSandboxManager(h.makeDeps({ docker: firewallThatRejectsLan(h, error) }))
+
+      expect(await manager.startSession(h.opts())).toEqual({ ok: false, code: 'FIREWALL_FAILED', detail: null })
+      expect(firewallStdins(h)).toHaveLength(1)
+      expect(h.terminal.spawnCalls).toHaveLength(0)
+    })
+
+    it('no `lan` line: the same error is not retried', async () => {
+      sandboxSettings.disabled = false
+      const h = setup()
+      prepareRepo(h)
+      h.docker.script(['exec'], { error: OLD_FIREWALL })
+      const manager = createSandboxManager(h.makeDeps())
+
+      expect(await manager.startSession(h.opts())).toEqual({ ok: false, code: 'FIREWALL_FAILED', detail: null })
+      expect(firewallStdins(h)).toHaveLength(1)
+    })
   })
 
   it('the session argv has ${uid}:${gid} and the permFlags for each permission mode', async () => {

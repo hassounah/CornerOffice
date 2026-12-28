@@ -86,12 +86,21 @@ describe('sandbox-paths', () => {
       }
     })
 
-    it('rwMountRoots is exactly every agent home dir (claudeDir, codexDir), sandboxesRoot, sandboxStateRoot and eventsRoot', async () => {
+    it('piHome and piAgentDir derive from the real home, and ~/.pi is a mount root now that Pi has a sandbox half (#0043 C1, C8)', async () => {
+      const { sandboxPaths } = await import('../main/services/sandbox-paths')
+      const paths = sandboxPaths(path.join(path.sep, 'home', 'test'))
+
+      expect(paths.piHome).toBe(path.join(path.sep, 'home', 'test', '.pi'))
+      expect(paths.piAgentDir).toBe(path.join(path.sep, 'home', 'test', '.pi', 'agent'))
+      expect(paths.rwMountRoots).toContain(paths.piHome)
+    })
+
+    it('rwMountRoots is exactly every agent home dir (claudeDir, codexDir, piHome), sandboxesRoot, sandboxStateRoot and eventsRoot', async () => {
       const { sandboxPaths } = await import('../main/services/sandbox-paths')
       const paths = sandboxPaths(path.join(path.sep, 'home', 'test'))
 
       expect(paths.codexDir).toBe(path.join(path.sep, 'home', 'test', '.codex'))
-      expect(paths.rwMountRoots).toEqual([paths.claudeDir, paths.codexDir, paths.sandboxesRoot, paths.sandboxStateRoot, paths.eventsRoot])
+      expect(paths.rwMountRoots).toEqual([paths.claudeDir, paths.codexDir, paths.piHome, paths.sandboxesRoot, paths.sandboxStateRoot, paths.eventsRoot])
       // claudeJson is a single-file bind mount, not a directory root — must not be a refusal root.
       expect(paths.rwMountRoots).not.toContain(paths.claudeJson)
     })
@@ -115,7 +124,7 @@ describe('sandbox-paths', () => {
 
     it('hiddenHomeSegments is .corner-office plus every agent home entry (security-reviewed snapshot)', async () => {
       const { hiddenHomeSegments } = await import('../main/services/sandbox-paths')
-      expect(hiddenHomeSegments()).toEqual(['.corner-office', '.claude', '.claude.json', '.codex'])
+      expect(hiddenHomeSegments()).toEqual(['.corner-office', '.claude', '.claude.json', '.codex', '.pi'])
     })
 
     it('every returned path (and every rwMountRoots entry) sits under a symlinked realHome once resolved', async () => {

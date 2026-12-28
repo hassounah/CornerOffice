@@ -232,11 +232,30 @@ export type SandboxNotice =
   | { kind: 'image-ready'; slug: string | null }
   /**
    * The agent's guard moved `count` new files out of its home (D9). `file` is the original name when exactly one moved
-   * and the name is plain; `destination` is where that one went. Both are null for several.
+   * and the name is plain; `destination` is where that one went. Both are null for several. `commandKey` is set when one
+   * of them is the sign-in file, moved because it held a command the host's agent would run (Pi, #0043 SEC-P5).
    */
-  | { kind: 'agent-files-quarantined'; slug: string; agentId: AgentId; count: number; file: string | null; destination: string | null }
-  /** The agent's guard could not finish checking its home (too many entries to walk). Nothing was deleted; it checks again later. */
-  | { kind: 'agent-guard-incomplete'; slug: string; agentId: AgentId; lostBaseline?: boolean }
+  | {
+      kind: 'agent-files-quarantined'
+      slug: string
+      agentId: AgentId
+      count: number
+      file: string | null
+      destination: string | null
+      commandKey?: true
+      /** Pi's sign-in file was deleted and an empty one put back; `count` then counts only the other files moved (may be 0). */
+      authRecreated?: true
+      /** The folder the handler keeps its quarantine in, as the user sees it: named when several files went there (`destination` is null). */
+      folder?: string | null
+      /** A folder of the agent's home was replaced while the session was open and was moved aside whole. */
+      pinBroken?: true
+    }
+  /**
+   * The agent's guard could not finish checking its home. Nothing was deleted. The cause picks the sentence: `lostBaseline`
+   * (its record was lost), `pinBroken` (a folder was replaced), `checkFailed` (the sign-in file check could not run);
+   * none of them is too much to check at once.
+   */
+  | { kind: 'agent-guard-incomplete'; slug: string; agentId: AgentId; lostBaseline?: boolean; pinBroken?: true; checkFailed?: true }
 
 // ── Push payloads ───────────────────────────────────────────────────────────
 

@@ -2,6 +2,7 @@ import type { AgentHandler } from './handler'
 import type { AgentId } from './descriptors'
 import { CLAUDE_HANDLER } from './claude/handler'
 import { CODEX_HANDLER } from './codex/handler'
+import { PI_HANDLER } from './pi/handler'
 
 // ---------------------------------------------------------------------------
 // registry.ts — handlers by agent id (TRD §4.1). Registration step (2): one
@@ -11,6 +12,7 @@ import { CODEX_HANDLER } from './codex/handler'
 export const HANDLERS: Record<AgentId, AgentHandler> = {
   claude: CLAUDE_HANDLER,
   codex: CODEX_HANDLER,
+  pi: PI_HANDLER,
 }
 
 export function getHandler(id: AgentId): AgentHandler {

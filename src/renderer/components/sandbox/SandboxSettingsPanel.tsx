@@ -10,7 +10,7 @@ import { SandboxActions } from './SandboxActions'
 import { isDomainAllowed } from '../../utils/allowlist-validate'
 import { LIVE_UPDATE_FAILURE_COPY, STOP_UNCONFIRMED_CHIP, buildFailedCopy, dockerStateCopy, isSessionStopping } from '../../utils/sandbox-copy'
 import type { SandboxSettingsView } from '@main/types/sandbox'
-import { AGENT_DESCRIPTORS } from '@main/agents/descriptors'
+import { sandboxAgents } from '@main/agents/descriptors'
 
 // ---------------------------------------------------------------------------
 // SandboxSettingsPanel — Sandbox settings (TRD §3.15.2). This file holds the
@@ -78,8 +78,8 @@ const BUILD_STATUS_COPY: Record<BuildPhase, string> = {
 const LOCKED_TOOLCHAINS: readonly { label: string; reason: string }[] = [
   { label: 'Core tools', reason: 'Always included' },
   { label: 'GitHub CLI (gh)', reason: 'Always included' },
-  // Every registered agent is in the one image (D11), so each gets a row named from its descriptor.
-  ...AGENT_DESCRIPTORS.map((d) => ({ label: d.displayName, reason: 'Always included' })),
+  // Every agent that runs in the sandbox is in the one image (D11), so each gets a row named from its descriptor.
+  ...sandboxAgents().map((d) => ({ label: d.displayName, reason: 'Always included' })),
   { label: 'Python 3.12 + uv + bun', reason: 'Required by the corner-office plugin' },
 ]
 
@@ -277,8 +277,12 @@ function ImageSection({ skin, onRecreateNow }: SectionProps & { onRecreateNow?: 
 
 // ── Toolchains ──────────────────────────────────────────────────────────────
 
-const TOGGLEABLE: readonly { key: 'node' | 'go' | 'buildBase'; label: string }[] = [
-  { key: 'node', label: 'Node 22 + pnpm' },
+const TOGGLEABLE: readonly { key: 'node' | 'go' | 'buildBase'; label: string; help?: string }[] = [
+  {
+    key: 'node',
+    label: 'Package managers (pnpm, yarn)',
+    help: 'Node.js is always included because Pi needs it. This turns pnpm and yarn on or off.',
+  },
   { key: 'go', label: 'Go' },
   { key: 'buildBase', label: 'build-base (C toolchain)' },
 ]
@@ -316,11 +320,16 @@ function ToolchainsSection({ skin }: SectionProps): React.ReactElement {
   return (
     <Section skin={skin} title="Toolchains">
       <ul className="space-y-1">
-        {TOGGLEABLE.map(({ key, label }) => (
+        {TOGGLEABLE.map(({ key, label, help }) => (
           <li key={key}>
             {settings ? (
               <label className="inline-flex items-center gap-2">
-                <input type="checkbox" checked={settings.toolchains[key]} onChange={(e) => toggle(key, e.target.checked)} />
+                <input
+                  type="checkbox"
+                  checked={settings.toolchains[key]}
+                  aria-describedby={help && `toolchain-help-${key}`}
+                  onChange={(e) => toggle(key, e.target.checked)}
+                />
                 {label}
               </label>
             ) : (
@@ -335,6 +344,11 @@ function ToolchainsSection({ skin }: SectionProps): React.ReactElement {
                   </span>
                 )}
               </DisabledReason>
+            )}
+            {help && (
+              <p id={`toolchain-help-${key}`} className={MUTED}>
+                {help}
+              </p>
             )}
           </li>
         ))}

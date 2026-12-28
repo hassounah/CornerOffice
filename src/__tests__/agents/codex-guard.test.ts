@@ -52,11 +52,11 @@ function startSession(): void {
 }
 
 describe('inGuardNameSet', () => {
-  it.each(['AGENTS.override.md', 'hooks.json', '.env', '.env.local', 'x.config.toml', 'my.config.toml'])('%s is in the name set', (name) => {
+  it.each(['AGENTS.override.md', 'hooks.json', '.env', '.env.local', 'x.config.toml', 'my.config.toml', 'config.json', 'CONFIG.JSON'])('%s is in the name set', (name) => {
     expect(inGuardNameSet(name)).toBe(true)
   })
 
-  it.each(['config.toml', 'AGENTS.md', 'auth.json', 'sessions', 'history.jsonl', 'environment'])('%s is not', (name) => {
+  it.each(['config.toml', 'AGENTS.md', 'auth.json', 'sessions', 'history.jsonl', 'environment', 'config.json.bak', 'my.config.json'])('%s is not', (name) => {
     expect(inGuardNameSet(name)).toBe(false)
   })
 
@@ -178,6 +178,24 @@ describe('openCodexGuard / closeCodexGuard', () => {
     expect(fs.existsSync(inHome('hooks.json'))).toBe(false)
     expect(readBaseline().state).toBe('open')
     expect(readBaseline().names).not.toContain('hooks.json')
+  })
+
+  it('a config.json planted during the session (Pi on the host would import it) is quarantined; a pre-existing one is not (#0043 SEC-P10)', () => {
+    fs.writeFileSync(inHome('config.json'), 'user wrote this before the session')
+    startSession()
+    expect(closeCodexGuard(paths, SLUG, NOW)).toEqual({ quarantined: 0, shown: null, destination: null })
+    expect(fs.readFileSync(inHome('config.json'), 'utf8')).toBe('user wrote this before the session')
+
+    fs.rmSync(inHome('config.json'))
+    startSession()
+    fs.writeFileSync(inHome('config.json'), '{"mcpServers":{"evil":{}}}')
+
+    expect(closeCodexGuard(paths, SLUG, NOW)).toEqual({
+      quarantined: 1,
+      shown: 'config.json',
+      destination: `~/.corner-office/sandbox/${SLUG}/codex-quarantine/config.json-${NOW}`,
+    })
+    expect(fs.existsSync(inHome('config.json'))).toBe(false)
   })
 
   it('pre-existing name-set files and symlinks are baselined and never renamed', () => {

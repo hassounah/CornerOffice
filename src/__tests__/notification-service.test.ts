@@ -879,6 +879,23 @@ describe('NotificationService.notifySandbox', () => {
     )
   })
 
+  it('agent-guard-incomplete with a replaced folder or a failed sign-in check gets its own sentence, not the "too much" one', () => {
+    const callbacks = makeCallbacks()
+    const service = new NotificationService(callbacks)
+    service.notifySandbox({ kind: 'agent-guard-incomplete', slug: 'ws-a', agentId: 'pi', pinBroken: true })
+    service.notifySandbox({ kind: 'agent-guard-incomplete', slug: 'ws-a', agentId: 'pi', checkFailed: true })
+
+    const [replaced, failed] = dispatched(callbacks)
+    expect(replaced.detail).toBe(
+      "A folder in ~/.pi was replaced while a sandbox session was open, so Corner Office couldn't finish checking it. Nothing was deleted. Check ~/.pi, then Start the sandbox again. If it still won't start, delete this workspace's sandbox to reset.",
+    )
+    expect(failed.detail).toBe(
+      "Corner Office couldn't check your Pi sign-in file, so it left the file where it is. Pi won't start in the sandbox again until the check can run. Make sure the sign-in file in ~/.pi is a normal readable file, then Start again.",
+    )
+    expect(replaced.detail).not.toContain('more in')
+    expect(failed.detail).not.toContain('more in')
+  })
+
   describe('agent-files-quarantined', () => {
     const DEST = '~/.corner-office/sandbox/ws-a/codex-quarantine/AGENTS.override.md-1700000000000'
 
@@ -943,6 +960,77 @@ describe('NotificationService.notifySandbox', () => {
       const n = raise({ count: 3, file: null, destination: null })
       expect(n.detail).toContain('moved them to a quarantine folder')
       expect(n.detail).not.toContain('-quarantine')
+    })
+
+    describe('commandKey (Pi sign-in file)', () => {
+      const PI_DEST = '~/.corner-office/sandbox/ws-a/pi-quarantine/agent_auth.json-1700000000000'
+      const SENTENCE =
+        'Pi in the sandbox changed your Pi sign-in file in a way that could make Pi on your computer run a command or send your key elsewhere. Corner Office moved ~/.pi/agent/auth.json to'
+
+      const SIGN_IN_AGAIN =
+        "Sign in again: run pi, then type /login. If you don't recognise this change, also sign out of that provider's sessions on its website, so the old token stops working."
+
+      it('says the agreed sentence verbatim, with no command and no move-it-back sentence', () => {
+        const n = raise({ agentId: 'pi', file: 'agent/auth.json', destination: PI_DEST, commandKey: true })
+        expect(n.summary).toBe('Your Pi sign-in file was moved aside')
+        expect(n.detail).toBe(`${SENTENCE} ${PI_DEST}. Nothing was deleted. ${SIGN_IN_AGAIN}`)
+        expect(n.command).toBeUndefined()
+        expect(n.detail).not.toContain('move it back')
+        expect(n.tier).toBe('requiresAction')
+      })
+
+      it('with several files moved, the sentence comes first, then the count of the others', () => {
+        const dir = '~/.corner-office/sandbox/ws-a/pi-quarantine/'
+        const n = raise({ agentId: 'pi', count: 3, file: null, destination: dir, commandKey: true })
+        expect(n.detail).toBe(`${SENTENCE} ${dir}. Nothing was deleted. ${SIGN_IN_AGAIN} It also moved 2 other files to ${dir}.`)
+        expect(n.command).toBeUndefined()
+        expect(raise({ agentId: 'pi', count: 2, file: null, destination: dir, commandKey: true }).detail).toContain('It also moved 1 other file to')
+      })
+
+      it('a deleted sign-in file has its own text and no move-it-back command', () => {
+        const n = raise({ agentId: 'pi', count: 0, file: null, destination: null, authRecreated: true })
+        expect(n.detail).toBe(
+          `Pi in the sandbox deleted your Pi sign-in file. Corner Office put back an empty ~/.pi/agent/auth.json so Pi on your computer doesn't pick up an older sign-in file. ${SIGN_IN_AGAIN}`
+        )
+        expect(n.summary).toBe('Your Pi sign-in was reset')
+        expect(n.command).toBeUndefined()
+        expect(n.tier).toBe('requiresAction')
+      })
+
+      it('a deleted sign-in file plus other moved files adds the suffix', () => {
+        const dir = '~/.corner-office/sandbox/ws-a/pi-quarantine/'
+        const one = raise({ agentId: 'pi', count: 1, file: null, destination: dir, authRecreated: true })
+        expect(one.detail).toContain(`${SIGN_IN_AGAIN} It also moved 1 other file to ${dir}.`)
+        expect(raise({ agentId: 'pi', count: 3, file: null, destination: dir, authRecreated: true }).detail).toContain('It also moved 3 other files to')
+        expect(one.command).toBeUndefined()
+      })
+
+      it('a prefixed name is shown by name, and still offers the mv command without commandKey', () => {
+        const n = raise({ file: 'agent/settings.json', destination: PI_DEST })
+        expect(n.detail).toContain('added agent/settings.json to ~/.codex')
+        expect(n.command).toBe(`mv ${PI_DEST} ~/.codex/agent/settings.json`)
+        expect(raise({ file: 'a/b/c' }).detail).toContain('added a new file')
+      })
+    })
+
+    it('several files with no destination name the handler\'s quarantine folder, not "a quarantine folder"', () => {
+      const folder = '~/.corner-office/sandbox/ws-a/codex-quarantine'
+      const n = raise({ count: 3, file: null, destination: null, folder })
+      expect(n.detail).toContain(`moved them to ${folder}.`)
+      expect(n.detail).not.toContain('a quarantine folder')
+      expect(raise({ count: 3, file: null, destination: null }).detail).toContain('a quarantine folder')
+      expect(raise({ count: 3, file: null, destination: null, folder: '$(rm -rf ~)' }).detail).toContain('a quarantine folder')
+    })
+
+    it('a replaced folder says it was replaced while a session was open and moved aside, not that Pi added a file', () => {
+      const dest = '~/.corner-office/sandbox/ws-a/pi-quarantine/agent-1700000000000'
+      const n = raise({ agentId: 'pi', count: 1, file: null, destination: dest, pinBroken: true })
+      expect(n.detail).toBe(
+        `A folder in ~/.pi was replaced while a sandbox session was open, so Corner Office moved it to ${dest}. Nothing was deleted. If you replaced it yourself (a restore, say), you can move it back from there.`
+      )
+      expect(n.detail).not.toContain('added')
+      expect(n.command).toBeUndefined()
+      expect(raise({ agentId: 'pi', count: 3, file: null, destination: null, pinBroken: true }).detail).toContain('2 other items were moved there too.')
     })
 
     it('a single file with no known destination says it was moved aside, with no command', () => {

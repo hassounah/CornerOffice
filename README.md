@@ -172,18 +172,19 @@ make package-deb ARCH=x64
 
 ## Agents
 
-Corner Office starts sessions with a coding agent. Two are supported:
+Corner Office starts sessions with a coding agent. Three are supported:
 
 | Agent | Install | Where it runs |
 | --- | --- | --- |
 | **Claude Code** | `claude` on your PATH (see Claude Code's own install guide) | host and sandbox |
 | **Codex** | `pnpm add -g @openai/codex` (or any install that puts `codex` on your PATH) | host and sandbox |
+| **Pi** | `pnpm add -g @earendil-works/pi-coding-agent`, or `curl -fsSL https://pi.dev/install.sh \| sh` (that installs into a folder sandbox sessions can change) | host and sandbox |
 
-Start Session asks **Where** to run: **Host** means this computer (your own shell, your own `~/.claude` or `~/.codex`), and **Sandbox** means a Docker container. It shows an **Agent** row whenever more than one agent is available. An agent whose command isn't found on your PATH is labelled "(may not be installed)" and stays selectable: the check is advisory, because your shell may find it where the app can't. If a session exits with code 127 within ten seconds, the terminal shows a banner with the install command (with a copy button), **Retry** (start the same agent again) and **Change agent** (back to the chooser).
+Start Session asks **Where** to run: **Host** means this computer (your own shell, your own `~/.claude`, `~/.codex` or `~/.pi`), and **Sandbox** means a Docker container. It shows an **Agent** row whenever more than one agent is available. An agent whose command isn't found on your PATH is labelled "(may not be installed)" and stays selectable: the check is advisory, because your shell may find it where the app can't. If a session exits with code 127 within ten seconds, the terminal shows a banner with the install command (with a copy button), **Retry** (start the same agent again) and **Change agent** (back to the chooser).
 
 Your last choice is remembered per workspace (and as the default for new ones). If a remembered option isn't available any more, the chooser falls back and says what it changed. It never switches your agent silently. A host start of an agent whose command was not found on your PATH is not remembered, so a mistaken start doesn't become your default (if your shell finds the agent where the app can't, choose it again and it is remembered once the app can see it).
 
-The sandbox's risks, and what the Codex guard does and doesn't cover, are under [Sandbox Sessions](#sandbox-sessions): see [Accepted risks](#accepted-risks) and [Quarantine, Delete and rollback](#quarantine-delete-and-rollback).
+The sandbox's risks, and what the Codex and Pi guards do and don't cover, are under [Sandbox Sessions](#sandbox-sessions): see [Accepted risks](#accepted-risks) and [Quarantine, Delete and rollback](#quarantine-delete-and-rollback).
 
 ### Permission modes
 
@@ -193,10 +194,28 @@ The sandbox's risks, and what the Codex guard does and doesn't cover, are under 
 | Claude · sandbox | Skip, Auto | Skip adds `--dangerously-skip-permissions`; the sandbox is the boundary. |
 | Codex · host | Default, Auto | Default uses your Codex config (normally: ask before risky actions). Auto adds `--approve-for-me`. |
 | Codex · sandbox | Skip | Skip adds `--dangerously-bypass-approvals-and-sandbox`; the container is the boundary. Codex's own sandbox can't run inside a container. |
+| Pi · host | No approvals | Pi has no approval prompts: it runs tools without asking. Corner Office starts it in regular mode (`--tui-mode regular`) so you can scroll back. |
+| Pi · sandbox | No approvals | The same: Pi runs tools without asking, inside the container. |
 
 ### Plugin status and chat
 
-Settings shows one plugin row per agent. The Claude row is always there. The Codex row appears only when Codex is found on your machine.
+Settings shows one plugin row per agent. The Claude row is always there. The Codex and Pi rows appear only when that agent is found on your machine.
+
+- **Pi's plugin** comes through Pi's Claude marketplace extension. Run the first block in a terminal, then the second inside Pi. This is for Pi on your computer: the sandbox image already has the plugin. `--partial` installs only the parts of the plugin that Pi supports.
+
+  ```
+  pi install npm:pi-subagents
+  pi install npm:pi-mcp-adapter
+  pi install npm:@quintinshaw/pi-dynamic-workflows
+  pi install npm:pi-claude-marketplace
+  ```
+
+  ```
+  /claude:plugin marketplace add hassounah/amerh
+  /claude:plugin install --partial corner-office@amerh
+  ```
+
+  Attention alerts aren't available for Pi, because Pi never asks for approval.
 
 - A Corner Office plugin for Codex isn't published yet. Without it Codex sessions work, but activity tracking and idle alerts are off for Codex: the session header and the workspace card say "Codex running · activity tracking off", and Corner Office doesn't report a session waiting on an approval prompt as idle.
 - **Chat is not available for Codex sessions yet.** Chat and permission relay need a session channel, which only Claude Code has. The chat entry is disabled with the reason, and the session list is empty.
@@ -207,7 +226,7 @@ Host sessions get a sanitized environment: provider keys such as `OPENAI_API_KEY
 
 ## Sandbox Sessions
 
-A sandbox session runs your coding agent (Claude Code with `--dangerously-skip-permissions`, or Codex with `--dangerously-bypass-approvals-and-sandbox`) inside a local Docker container, against a persistent git worktree of your workspace, behind a DNS-driven egress allowlist. Each workspace gets one container per agent (`co-sandbox-<workspace>` for Claude, `co-sandbox-<workspace>.codex` for Codex). Your main checkout is never mounted, so the agent works on its own branch and you review the result in the Code Explorer before merging.
+A sandbox session runs your coding agent (Claude Code with `--dangerously-skip-permissions`, Codex with `--dangerously-bypass-approvals-and-sandbox`, or Pi, which has no approval prompts) inside a local Docker container, against a persistent git worktree of your workspace, behind a DNS-driven egress allowlist. Each workspace gets one container per agent (`co-sandbox-<workspace>` for Claude, `co-sandbox-<workspace>.codex` for Codex, `co-sandbox-<workspace>.pi` for Pi). Your main checkout is never mounted, so the agent works on its own branch and you review the result in the Code Explorer before merging.
 
 ### Requirements
 
@@ -216,12 +235,13 @@ A sandbox session runs your coding agent (Claude Code with `--dangerously-skip-p
 - The host `iptables` can use either backend. The image calls `iptables-nft` explicitly, and the container needs the `nf_tables`, `nft_compat` and `xt_set` kernel modules (present on current distro kernels).
 - Run Claude Code on the host at least once, so `~/.claude` and `~/.claude.json` exist. Corner Office never creates them, and a sandbox is not eligible until both are there.
 - For Codex in the sandbox: run Codex on the host at least once so `~/.codex` exists, set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml`, and sign in (`codex login`). Corner Office never creates `~/.codex` or signs you in. The Start Session chooser says which of these is missing. `~/.codex` must be on a case-sensitive filesystem, and no program may have a socket open inside it (stop it, then Start again).
+- For Pi in the sandbox: run Pi on the host at least once so `~/.pi` exists, and sign in first (run Pi, then type `/login`), or add your models to `~/.pi/agent/models.json`. Keys that come from a command or your shell environment aren't passed to the sandbox. `~/.pi` must be on a case-sensitive filesystem, symlinks inside it are refused on purpose (replace them with real files or folders), and no program may have a socket open inside it (stop it, then Start again). Pi in the sandbox runs offline with the Pi and extensions that are baked into the image, so a new Pi or extension version arrives when you rebuild the image.
 - The workspace must be a git repository with a base branch (for example `main`).
 - A recent [Corner Office plugin](https://github.com/amerh/corner-office-plugin) for Claude Code, one that listens on `CORNER_OFFICE_CHANNEL_PORT` and honours `CORNER_OFFICE_SANDBOX=1`. Without it the terminal still works, but the badge shows "Channel: plugin update needed", and chat and permission relay are off for that session. Rix also runs in host mode instead of sandbox mode.
 
 ### First build
 
-You can build the image in two places: in Settings, then Sandbox (in the Realm skin, open **The Armory**), or by choosing Sandbox in the Start Session chooser, which offers the build when the image is missing and shows its size, time and progress. The image is about 1.4 GB with every toolchain, the first build takes a few minutes, and it needs network access. Building never starts a session: when it finishes you get an "Image ready" notice, and you start the session yourself. Rebuild after changing the toolchains, which show as stale until you do. Containers created from an older image ask you to confirm a recreate, and show you what changed, before the next start.
+You can build the image in two places: in Settings, then Sandbox (in the Realm skin, open **The Armory**), or by choosing Sandbox in the Start Session chooser, which offers the build when the image is missing and shows its size, time and progress. The image is about 1.4 GB with every toolchain (larger now that Node.js is always included), the first build takes a few minutes, and it needs network access. Building never starts a session: when it finishes you get an "Image ready" notice, and you start the session yourself. Rebuild after changing the toolchains, which show as stale until you do. Containers created from an older image ask you to confirm a recreate, and show you what changed, before the next start.
 
 ### First-run prompts
 
@@ -262,6 +282,22 @@ When a session fails to start or ends on its own, the app shows a short message.
 - Sandbox lines start with `[sandbox-manager]`, `[sandbox-network]`, `[sandbox-worktree]`, `[sandbox-image]` or `[sandbox-spec]`. Lifecycle failures name the workspace, the step and the Docker cause (kind, exit code and the stderr tail), and a failed start also logs its result code, such as `FIREWALL_FAILED`.
 - Settings → Sandbox shows the Docker state with a next step. After fixing it, press **Check again**.
 
+### Models on your network
+
+A sandbox agent can use a model served from your own network (for example Pi with a model on a GPU box), for every agent.
+
+- **Use the hostname.** Point the agent at the LAN hostname of the server (`gpu-box.lan`), not `localhost` and not an IP address: inside the sandbox, `localhost` is the container itself, and the allowlist works by name. Names that end in `.local` don't resolve in the sandbox.
+- **Bind the server to your LAN.** The server has to listen on your LAN interface, not only on `127.0.0.1`.
+- **Allow the name.** The first time the agent tries it, the name appears under Blocked. Allow it there (or add it to the allowlist in Settings).
+- **If a name you allowed still doesn't work, rebuild the sandbox image.** A container made from an older image can't accept private addresses for an allowed name. After the rebuild, confirm the recreate.
+
+What this costs:
+
+- **Allowing a name lets the sandbox reach whatever address it resolves to, including addresses on your network, on every port.** That includes your computer itself and the Docker bridge's gateway. Whoever controls that DNS name (your router, or the owner of a public name) can point it at any address on your network, so allow only names you control. This applies to every name you allow from Blocked or Settings, not only model servers: there is no separate switch for network access.
+- **Don't allow wildcard-DNS services such as `nip.io`, or broad cloud suffixes.** They can point at any private address.
+- **Link-local addresses stay blocked.** Addresses in `169.254.0.0/16`, which include the cloud metadata service at `169.254.169.254`, are never reachable, even when an allowed name resolves there. This does not cover everything: Alibaba Cloud's metadata service is at `100.100.100.200`, which is not blocked. Don't allow a name that resolves to it.
+- **Built-in names are unchanged.** Names the app allows by default, and parents of them (such as `openai.com`), still can't resolve to private addresses.
+
 ### Accepted risks
 
 A sandbox limits the damage an unattended agent can do. It is not a guarantee. These risks are accepted:
@@ -283,7 +319,7 @@ Everything a sandbox sends to the app (chat, permission prompts, notifications, 
 
 The Codex sandbox shares your real `~/.codex` (so you sign in once). That is convenient and it has these costs:
 
-- **Your sign-in.** The agent in the sandbox can read, use and **replace** your Codex sign-in (`auth.json`).
+- **Your sign-in.** The agent in the sandbox can read, use and **edit** your Codex sign-in (`auth.json`). It can no longer replace it with a link or remove it, because the file is mounted on its own.
 - **Your history.** It shares your Codex history, sessions and rollouts, and can read and change them.
 - **Files that reach your computer.** The Codex queue, memories and thread index in `~/.codex` can be written by the sandbox agent and reach Codex sessions you run on your computer. This is the same class of risk as `~/.claude/projects` for Claude.
 - **Plugin learning data.** A Codex container gets `~/.claude/homunculus` (the Corner Office plugin's learning data) when it is a real folder on your computer, and can read and change it. It gets nothing else from `~/.claude`.
@@ -293,9 +329,10 @@ The Codex sandbox shares your real `~/.codex` (so you sign in once). That is con
   - While a Codex sandbox is running, a file it plants can affect Codex sessions you start on your computer.
   - A symlink the sandbox plants inside `~/.codex/sessions/` can make Codex on your computer write to another file; it isn't checked. The same goes for `archived_sessions/`.
   - Links nested deeper than 4 folders inside `~/.codex` aren't checked. If the check hits its cap on entries, it still moves the links it found before the cap, any new top-level folder and the top-level entries, and then refuses the start with a "couldn't finish checking" notice.
+  - It doesn't recheck the contents of a protected file that was there when the session started, because that file is mounted read-only. If you delete it on your computer just as the session starts, the sandbox could create it again unnoticed.
   - Files you create in `~/.codex` during a sandbox session may be moved to quarantine. The notice shows the exact `mv` command, with a copy button; review the file before you move it back.
 - **The socket check is bounded.** Before a Codex sandbox starts, Corner Office looks for a socket in `~/.codex` that the container could use to reach a program on your computer. It looks only a couple of levels deep and examines a limited number of entries, so a socket hidden deeper, or in a very large folder, can be missed.
-- **Future Codex versions.** A newer Codex may load files the guard doesn't know about. The image pins Codex 0.162.1 and checks its hash when building, but the guard's list of names is fixed in the app.
+- **Future Codex versions.** A newer Codex may load files the guard doesn't know about. The image installs the latest Codex when it is built, but the guard's list of names is fixed in the app.
 
 What stays protected: `config.toml` (the container gets a sanitized copy), `.env` (it reads as empty), plugins, skills, prompts, agents, `packages` (the Codex binaries), `AGENTS.md`, `rules` and the daemon directory are read-only or hidden from the container, and the container has no `~/.claude` except the Corner Office plugin's `homunculus` learning data, which it can read and change, and no GitHub credentials. `tmp`, `.tmp` and `shell_snapshots` are private to each sandbox (a per-workspace folder replaces them), so nothing the container writes there reaches Codex on your computer.
 
@@ -303,11 +340,44 @@ What stays writable from `~/.codex`: the sign-in (`auth.json`), `sessions/`, `ar
 
 If your host `codex` binary itself lives inside a folder the sandbox can write (for example under `~/.codex/packages`), the chooser warns you, shows the path and offers a reinstall command. It is a warning, not a block: with `packages` read-only in the sandbox the risk is lower, but a reinstall elsewhere removes it.
 
+#### Accepted risks: Pi in the sandbox
+
+The Pi sandbox shares your real `~/.pi` (so you sign in once) and runs Pi, with its extensions, from the image. It has these costs:
+
+- **Your sign-in.** The agent in the sandbox can read, use and **edit** your Pi sign-in (`~/.pi/agent/auth.json`). It can no longer replace it with a link or remove it, because the file is mounted on its own.
+- **Where Pi sends requests.** It can change where Pi on your computer sends requests. Don't run Pi on your computer while a sandbox session you don't trust is running.
+- **Commands in your sign-in file.** A command it adds to your sign-in file during a session can run in Pi on your computer before the session ends. Corner Office moves such a file aside when the session ends and tells you to sign in again. If the sandbox deletes the file, Corner Office puts back an empty one, so Pi on your computer doesn't pick up an older sign-in file.
+- **Model keys.** API keys in `~/.pi/agent/models.json` are readable in the sandbox. Keys that come from a command or your shell environment aren't passed in.
+- **Packages that aren't pinned.** The image installs Pi itself and four extensions (`pi-subagents`, `pi-mcp-adapter`, `@quintinshaw/pi-dynamic-workflows` and `pi-claude-marketplace`) at their latest versions when it is built, and they run with your sign-in. Pi runs offline in the sandbox, so new versions arrive only when you rebuild the image.
+- **Trust prompts don't cover merges.** Pi's trust prompt doesn't cover `.pi/claude-plugins.json`, `.mcp.json` or `.pi/mcp.json` in a branch you merge. Review them first.
+- **The push block is best effort.** A small extension in the sandbox stops Pi from running `git push` and `gh pr create`, `gh pr merge` and `gh api`. A determined agent can get around it. The real protection is that the sandbox is not given your GitHub or SSH credentials, so a push has nothing to sign in with.
+- **Files you create in `~/.pi` during a session.** Files Pi on your computer creates in `~/.pi` during a sandbox session (a first `pi install`, say) may be moved aside. The notice says where.
+- **Codex's MCP config.** If your Pi MCP config imports Codex's, a Codex sandbox can't add servers to it any more.
+
+What is read-only in the sandbox: in `~/.pi/agent`, your settings, models, MCP and keybinding files, trust and plugin lists, system prompt and `AGENTS` and `CLAUDE.md` files, and the `extensions`, `skills`, `prompts`, `themes`, `tools`, `bin`, `npm`, `git`, `agents`, `workflows` and `sessions` folders (and the other folders Pi keeps its packages in). In `~/.pi` itself (Pi also reads it as the project folder when you run it in your home folder): the same files and folders as in `~/.pi/agent`, except `sessions`. Pi in the sandbox keeps its own sessions per workspace, so your Pi history on your computer is not shared. `~/.pi` and `~/.pi/agent` can't be renamed or removed from inside the container. Pi on your computer also writes `pi-debug.log` and `crashes.json` in `~/.pi/agent` (both read-only in the sandbox) and uses `~/.pi/agent/tmp` (the sandbox gets its own empty one), so a link planted there can't redirect those writes.
+
+What isn't covered:
+
+- **A file removed while a session starts.** The guard trusts a protected file that was there when the session started, because it is mounted read-only. If you delete that file on your computer in the moment between the guard's check and the container starting, the sandbox could create it again, and the guard wouldn't notice. Don't delete files in `~/.pi` while a sandbox session is starting.
+- **Files and folders that don't exist yet.** An entry on the lists above is read-only only if it already exists when the sandbox starts (in `~/.pi/agent`, the `extensions`, `skills`, `prompts`, `themes` and `sessions` folders are created first, so they always are). A new one made during a session is moved aside by the guard when the session stops.
+- **The socket check is bounded.** Before a Pi sandbox starts, Corner Office looks for a socket in `~/.pi` that the container could use to reach a program on your computer. Each folder is checked on its own budget, and a read-only folder that has too many entries (such as `npm` or `git`) is skipped. Any other folder over its budget refuses the start.
+- **Git or Docker installed under `~/.pi`.** Because `~/.pi` is writable from a sandbox, a `git` or `docker` binary that lives under it is refused for every agent, not only Pi.
+- **What the guard can and can't do.** Like the Codex guard, it checks only when a Pi sandbox session starts and stops. It moves new files that Pi on your computer would load (the lists above, plus legacy `oauth.json`, `commands` and `hooks`) out of the way, and checks your sign-in file. While a Pi sandbox is running, a file it plants can affect Pi sessions you start on your computer.
+
 #### Quarantine, Delete and rollback
 
 - A file the guard moved is kept in `~/.corner-office/sandbox/<workspace>/codex-quarantine/`. The notice (it needs your attention, so it can't be turned off or silenced) names the file and the folder. **That folder is kept when you Delete the sandbox**, and the Delete confirmation names it (nothing is deleted without you). To remove it, run `rm -rf ~/.corner-office/sandbox/<workspace>/codex-quarantine` once you have looked at the contents.
 - If Corner Office loses its record of `~/.codex`, it moves your own top-level `.env*`, `hooks.json`, `AGENTS.override.md`, `*.config.toml` and symlinks anywhere below `~/.codex` (not only top-level ones) into the quarantine folder (nothing is deleted), and Codex in the sandbox stays off until you review `~/.codex` and delete that workspace's sandbox. The "couldn't finish checking" notice gives the same remedy: Delete is the way back.
+- Pi's guard keeps what it moved in `~/.corner-office/sandbox/<workspace>/pi-quarantine/`, with the same rules: the notice can't be turned off, Delete keeps the folder, and nothing is deleted. A moved sign-in file is not put back: sign in to Pi on your computer again. To remove the Pi container: `docker rm -f co-sandbox-<workspace>.pi`.
 - To go back to Claude only, remove the Codex container: `docker rm co-sandbox-<workspace>.codex`. Older versions of Corner Office ignore it. The files Corner Office precreated in `~/.codex` are empty and harmless.
+
+### Upgrading
+
+The first sandbox start after this update asks for a one-time image rebuild of a few minutes. Node.js is now always included, so the image is larger. In Settings, the toolchain toggle is now "Package managers (pnpm, yarn)": Node.js 22 itself is always installed, because Pi needs it. LAN hostnames you allow now work in every agent's sandbox.
+
+Existing Pi and Codex sandboxes ask for a one-time recreate (you confirm first), because the sign-in file is now mounted on its own.
+
+Codex sandboxes get a one-time recreate (Corner Office asks you to confirm first): the Codex guard now also covers `~/.codex/config.json`, so one you already have becomes read-only inside the sandbox, and a new one made during a session is moved aside.
 
 ### Crash consistency
 
@@ -414,6 +484,13 @@ CO_DOCKER_TESTS=1 pnpm test:docker
 ```
 
 It takes about 6.5 minutes, builds the `claude-sandbox:test` image and removes it afterwards. Run one suite at a time, and avoid a busy machine.
+
+The image build needs internet (pi.dev, npm and GitHub: the image installs Pi, its extensions and the Corner Office plugin). To run one file, name it:
+
+```bash
+CO_DOCKER_TESTS=1 pnpm test:docker src/__tests__/docker/pi.test.ts       # the image's Pi: about 2 minutes, mostly the build
+CO_DOCKER_TESTS=1 pnpm test:docker src/__tests__/docker/firewall.test.ts
+```
 
 ## Releases
 

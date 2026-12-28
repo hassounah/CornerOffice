@@ -11,6 +11,8 @@ import {
   parseQueryLog,
   normalizeAllowlistEntry,
   isValidAllowlistEntry,
+  userAllowlist,
+  firewallStdin,
 } from '../main/services/sandbox-allowlist'
 
 // ---------------------------------------------------------------------------
@@ -231,6 +233,88 @@ describe('effectiveAllowlist', () => {
     )
     const sorted = [...result].sort()
     expect(result).toEqual(sorted)
+  })
+})
+
+describe('userAllowlist', () => {
+  const cfg = { globalAllowlist: ['crates.io', 'gpu-box.lan'], workspaces: { ws: { allowlist: ['pkg.go.dev', 'crates.io'] } } }
+
+  it('returns the global and workspace entries, sorted, without duplicates', () => {
+    expect(userAllowlist(cfg, 'ws')).toEqual(['crates.io', 'gpu-box.lan', 'pkg.go.dev'])
+  })
+
+  it('gives only the global entries for an unknown workspace', () => {
+    expect(userAllowlist(cfg, 'nope')).toEqual(['crates.io', 'gpu-box.lan'])
+  })
+
+  it('leaves out an entry that is also a default', () => {
+    expect(userAllowlist({ globalAllowlist: ['github.com', 'gpu-box.lan'] }, 'ws')).toEqual(['gpu-box.lan'])
+  })
+
+  it('is empty with no additions', () => {
+    expect(userAllowlist({}, 'ws')).toEqual([])
+  })
+})
+
+describe('firewallStdin', () => {
+  const lines = (cfg: Parameters<typeof effectiveAllowlist>[0], slug = 'ws'): string[] =>
+    firewallStdin(effectiveAllowlist(cfg, slug), userAllowlist(cfg, slug)).split('\n')
+
+  it('gives defaults as plain domains and user entries with lan', () => {
+    const out = lines({ globalAllowlist: ['gpu-box.lan'] })
+    expect(out).toContain('gpu-box.lan lan')
+    expect(out).toContain('github.com')
+    expect(out).not.toContain('github.com lan')
+    expect(out).toHaveLength(DEFAULT_ALLOWLIST.length + 1)
+  })
+
+  it('is sorted by domain and has no duplicates', () => {
+    const out = lines({ globalAllowlist: ['zzz.lan', 'aaa.lan', 'zzz.lan'], workspaces: { ws: { allowlist: ['aaa.lan'] } } })
+    const domains = out.map((l) => l.split(' ')[0])
+    expect(domains).toEqual([...domains].sort())
+    expect(new Set(out).size).toBe(out.length)
+  })
+
+  it('sends a user entry that is also a default without lan', () => {
+    expect(lines({ globalAllowlist: ['github.com'] })).toContain('github.com')
+  })
+
+  it('sends a user entry that is a parent of a default without lan (SEC-P13)', () => {
+    const out = lines({ globalAllowlist: ['openai.com', 'anthropic.com', 'gpu-box.lan'] })
+    expect(out).toContain('openai.com')
+    expect(out).toContain('anthropic.com')
+    expect(out).toContain('api.openai.com')
+    expect(out).toContain('gpu-box.lan lan')
+  })
+
+  it('does not treat a sibling or a longer name as covering a default', () => {
+    const out = lines({ globalAllowlist: ['notopenai.com', 'x.api.openai.com'] })
+    expect(out).toContain('notopenai.com lan')
+    expect(out).toContain('x.api.openai.com lan')
+  })
+
+  it('is byte-identical to the old stdin (effective.join) when there are no user entries', () => {
+    const cfg = { globalAllowlist: ['github.com'], workspaces: { ws: { allowlist: ['openai.com'] } } }
+    const effective = effectiveAllowlist(cfg, 'ws')
+    // The old code sent `effectiveAllowlist(...).join('\n')`; with every user entry a default or a parent of one, nothing is flagged.
+    expect(firewallStdin(effective, userAllowlist({}, 'ws'))).toBe(effective.join('\n'))
+    expect(firewallStdin(effectiveAllowlist({}, 'ws'), [])).toBe([...DEFAULT_ALLOWLIST].sort().join('\n'))
+  })
+
+  it('has no trailing newline (the firewall reads a last line without one)', () => {
+    expect(firewallStdin(['a.example.com'], [])).toBe('a.example.com')
+  })
+})
+
+describe('parseQueryLog — LAN names', () => {
+  it('reports a REFUSED LAN name', () => {
+    const log = ['dnsmasq[7]: query[A] gpu-box.lan from 127.0.0.1', 'dnsmasq[7]: config error is REFUSED (EDE: not ready)'].join('\n')
+    expect(parseQueryLog(log)).toEqual(['gpu-box.lan'])
+  })
+
+  it('does not report a rebind warning as blocked', () => {
+    const log = ['dnsmasq[7]: query[A] gpu-box.lan from 127.0.0.1', 'dnsmasq[7]: possible DNS-rebind attack detected: gpu-box.lan'].join('\n')
+    expect(parseQueryLog(log)).toEqual([])
   })
 })
 

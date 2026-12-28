@@ -44,5 +44,15 @@ export interface AgentDescriptor<Id extends string = string> {
     /** Shown when plugin.detect → unavailable. */
     noActivity: string | null
   }
-  plugin: { minimumVersion: string | null; installCommands: readonly string[]; nextStep: string } | null
+  plugin: {
+    minimumVersion: string | null
+    installCommands: readonly string[]
+    nextStep: string
+    /** The plugin is baked into the sandbox image (no per-session install there). */
+    inSandboxImage?: boolean
+    /** Install commands in labelled groups ("In a terminal", "Inside Pi"); when set, shown instead of `installCommands`. */
+    installGroups?: readonly { label: string; commands: readonly string[] }[]
+    /** One line shown under the status badge in both states. */
+    note?: string
+  } | null
 }

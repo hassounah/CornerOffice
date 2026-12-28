@@ -14,10 +14,16 @@ export function CopyCommand({
   command,
   buttonClass,
   buttonStyle,
+  label,
+  showCommand = true,
 }: {
   command: string
   buttonClass: string
   buttonStyle?: React.CSSProperties
+  /** Names the button ("Copy <label>") when the command is several lines. */
+  label?: string
+  /** False when the caller already shows the text (for example in a labelled `<pre>`). */
+  showCommand?: boolean
 }): React.ReactElement {
   const [result, setResult] = useState<'copied' | 'failed' | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -43,8 +49,8 @@ export function CopyCommand({
 
   return (
     <span className="inline-flex items-center gap-2">
-      <code>{command}</code>
-      <button type="button" className={buttonClass} style={buttonStyle} onClick={() => void copy()} aria-label={`Copy command ${command}`}>
+      {showCommand && <code>{command}</code>}
+      <button type="button" className={buttonClass} style={buttonStyle} onClick={() => void copy()} aria-label={label ? `Copy ${label}` : `Copy command ${command}`}>
         Copy
       </button>
       <span role="status" aria-live="polite" data-testid="copy-confirmation" className="text-xs">

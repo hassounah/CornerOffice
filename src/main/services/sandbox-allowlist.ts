@@ -130,6 +130,26 @@ export function effectiveAllowlist(cfg: EffectiveAllowlistConfig, slug: string):
   return Array.from(combined).sort()
 }
 
+/** The user's own entries (global and this workspace's), without the built-in defaults. An entry that is also a default is not the user's. */
+export function userAllowlist(cfg: EffectiveAllowlistConfig, slug: string): string[] {
+  const defaults = new Set<string>(DEFAULT_ALLOWLIST)
+  return effectiveAllowlist(cfg, slug).filter((entry) => !defaults.has(entry))
+}
+
+/**
+ * The firewall's stdin: one line per effective entry, `<domain>` or `<domain> lan` (a user entry, which may resolve to a
+ * private address), sorted and without duplicates. A user entry that covers a default (`openai.com` above
+ * `api.openai.com`) is sent without `lan`, so the defaults keep their DNS-rebind protection (SEC-P13).
+ */
+export function firewallStdin(effective: readonly string[], user: readonly string[]): string {
+  const userSet = new Set(user)
+  const coversDefault = (entry: string): boolean => DEFAULT_ALLOWLIST.some((d) => d === entry || d.endsWith(`.${entry}`))
+  return Array.from(new Set(effective))
+    .sort()
+    .map((entry) => (userSet.has(entry) && !coversDefault(entry) ? `${entry} lan` : entry))
+    .join('\n')
+}
+
 /**
  * Suffix semantics (D9): an allowlist entry also matches every subdomain,
  * because dnsmasq's `/domain/` match always includes subdomains and the

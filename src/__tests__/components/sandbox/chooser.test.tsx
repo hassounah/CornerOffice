@@ -1091,7 +1091,7 @@ describe('RecreateDialog', () => {
   const ro = (path: string, source: 'settings' | 'memory.md' | 'app' = 'app') => ({ path, readonly: true, source })
 
   it.each([
-    ['image', 'The sandbox image was updated.'],
+    ['image', 'The sandbox image was updated with new tools.'],
     ['mount-plan', 'The folders shared with the sandbox changed.'],
     ['port', "The sandbox's channel port changed."],
     ['new-container', "This sandbox doesn't exist yet. Nothing will be removed."],
@@ -1104,7 +1104,7 @@ describe('RecreateDialog', () => {
     renderDialog(plan({ reason: 'image', agentId: 'codex' }))
     const dialog = screen.getByRole('alertdialog')
     expect(dialog).toHaveTextContent('Recreate the Codex sandbox?')
-    expect(dialog).toHaveTextContent('The sandbox image was updated.')
+    expect(dialog).toHaveTextContent('The sandbox image was updated with new tools.')
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Recreate' }))
     expect(api.recreate).toHaveBeenCalledWith('ws', false, expect.any(String), 'codex')
@@ -2137,5 +2137,49 @@ describe('StartSessionChooser — build prompt for an agent the image predates (
     useTerminalStore.setState({ buildPrompt: prompt('codex') })
     renderChooser({ agents: AGENT_DESCRIPTORS })
     expect(screen.queryByText(/was updated to include/)).toBeNull()
+  })
+})
+
+describe('StartSessionChooser — Pi', () => {
+  const PI_HOST = { choice: { agentId: 'pi', location: 'host', hostPermissionMode: 'default', sandboxPermissionMode: 'skip', networkMode: 'allowlist' } as SessionChoice, source: 'last' as const }
+  const PI_SANDBOX = { choice: { ...PI_HOST.choice, location: 'sandbox' } as SessionChoice, source: 'last' as const }
+
+  it('offers three agents, with Pi among them', () => {
+    renderChooser({ agents: AGENT_DESCRIPTORS })
+    const group = screen.getByRole('radiogroup', { name: 'Agent' })
+    expect(within(group).getAllByRole('radio').map((r) => r.getAttribute('aria-label') ?? r.textContent)).toEqual(
+      expect.arrayContaining(['Claude Code', 'Codex', 'Pi']),
+    )
+    expect(within(group).getAllByRole('radio')).toHaveLength(3)
+  })
+
+  it('on the host, shows "No approvals" as a fact (no radio group), the first-run note and "Will start"', () => {
+    renderChooser({ agents: AGENT_DESCRIPTORS, initial: PI_HOST })
+    expect(screen.queryByRole('radiogroup', { name: 'Permissions' })).toBeNull()
+    expect(screen.getByTestId('permission-static')).toHaveTextContent('No approvals')
+    expect(screen.getByText(/Pi has no approval prompts: it runs tools without asking\. It asks whether to trust/)).toBeInTheDocument()
+    expect(screen.getByTestId('will-start')).toHaveTextContent('Will start: Pi · Host · No approvals')
+  })
+
+  it('Sandbox can be picked for Pi: no "not available" line, and "No approvals" is shown as a fact', async () => {
+    renderChooser({ agents: AGENT_DESCRIPTORS, initial: PI_HOST })
+    await userEvent.click(radio('Sandbox'))
+    expect(radio('Sandbox')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText("Pi isn't available in the sandbox yet.")).toBeNull()
+    expect(screen.getByTestId('permission-static')).toHaveTextContent('No approvals')
+  })
+
+  it('a remembered Pi + Sandbox stays on Sandbox', async () => {
+    getDefaults.mockResolvedValue(ok({ choice: PI_SANDBOX.choice, source: 'last' }))
+    useSandboxStore.setState({ status: {}, environment: null })
+    api.getStatus.mockResolvedValue(ok(status()))
+    render(<StartSessionChooser slug="ws" agents={AGENT_DESCRIPTORS} onClose={vi.fn()} />)
+    await vi.waitFor(() => expect(radio('Sandbox')).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.queryByText("Pi isn't available in the sandbox yet.")).toBeNull()
+  })
+
+  it('has no axe violations', async () => {
+    const { container } = renderChooser({ agents: AGENT_DESCRIPTORS, initial: PI_HOST })
+    await expectNoAxeViolations(container)
   })
 })

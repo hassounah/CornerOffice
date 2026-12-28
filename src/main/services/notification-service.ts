@@ -4,8 +4,8 @@ import type { NotificationConfig } from '../types/config'
 import type { SandboxNotice } from '../types/sandbox'
 import { getDescriptor } from '../agents/descriptors'
 
-/** The only file names a quarantine notice repeats back. */
-const QUARANTINE_NAME_RE = /^[A-Za-z0-9._-]{1,100}$/
+/** The only file names a quarantine notice repeats back; a file in a second guarded folder is `<folder>/<name>` (Pi's `agent/settings.json`). */
+const QUARANTINE_NAME_RE = /^(?:[a-z]+\/)?[A-Za-z0-9._-]{1,100}$/
 /** A path as the guard reports it: starts at `~/` and holds only plain path characters. */
 const QUARANTINE_PATH_RE = /^~\/(?!.*\.\.)[A-Za-z0-9._/-]{1,400}$/
 
@@ -278,16 +278,27 @@ export class NotificationService {
         const file = notice.file !== null && QUARANTINE_NAME_RE.test(notice.file) ? notice.file : 'a new file'
         const destination = notice.destination !== null && QUARANTINE_PATH_RE.test(notice.destination) ? notice.destination : null
         const single = notice.count === 1 && destination !== null
-        const where = destination ?? 'a quarantine folder'
+        const folder = notice.folder != null && QUARANTINE_PATH_RE.test(notice.folder) ? notice.folder : null
+        const where = destination ?? folder ?? 'a quarantine folder'
+        // Sign-in notices end the same way: how to recover, and what to do if the change was not yours.
+        const signInAgain = `Sign in again: run pi, then type /login. If you don't recognise this change, also sign out of that provider's sessions on its website, so the old token stops working.`
         // Shown only for a plain name, so nothing agent-chosen reaches a shell command. Copying it is the user's decision; nothing runs it.
-        const command = single && file !== 'a new file' ? `mv ${destination} ${home}/${file}` : undefined
+        // A moved sign-in file gets its own plain sentence first and no "move it back" command: putting it back would undo the protection.
+        const command = !notice.commandKey && single && file !== 'a new file' ? `mv ${destination} ${home}/${file}` : undefined
+        const others = notice.count - 1
         this.dispatch({
           ...base,
           workspace: notice.slug,
           // Moving files out of the host agent home is a security event: it can't be disabled or silenced.
           tier: 'requiresAction',
-          summary: `Files moved out of ${home}`,
-          detail: single
+          summary: notice.authRecreated ? 'Your Pi sign-in was reset' : notice.commandKey ? 'Your Pi sign-in file was moved aside' : `Files moved out of ${home}`,
+          detail: notice.authRecreated
+            ? `Pi in the sandbox deleted your Pi sign-in file. Corner Office put back an empty ~/.pi/agent/auth.json so Pi on your computer doesn't pick up an older sign-in file. ${signInAgain}${notice.count > 0 ? ` It also moved ${notice.count} other file${notice.count === 1 ? '' : 's'} to ${where}.` : ''}`
+            : notice.commandKey
+            ? `Pi in the sandbox changed your Pi sign-in file in a way that could make Pi on your computer run a command or send your key elsewhere. Corner Office moved ~/.pi/agent/auth.json to ${where}. Nothing was deleted. ${signInAgain}${others > 0 ? ` It also moved ${others} other file${others === 1 ? '' : 's'} to ${where}.` : ''}`
+            : notice.pinBroken
+            ? `A folder in ${home} was replaced while a sandbox session was open, so Corner Office moved it to ${where}. Nothing was deleted. If you replaced it yourself (a restore, say), you can move it back from there.${notice.count > 1 ? ` ${notice.count - 1} other item${notice.count === 2 ? ' was' : 's were'} moved there too.` : ''}`
+            : single
             ? `${agent.displayName} in the sandbox added ${file} to ${home}. ${agent.displayName} on your computer could load it, so Corner Office moved it to ${destination}. Nothing was deleted.${command ? ' If you trust it, review it and then move it back.' : ''}`
             : notice.count === 1
               ? `${agent.displayName} in the sandbox added ${file} to ${home}. ${agent.displayName} on your computer could load it, so Corner Office moved it aside. Nothing was deleted.`
@@ -306,6 +317,10 @@ export class NotificationService {
           summary: `Couldn't finish checking ${home}`,
           detail: notice.lostBaseline
             ? `Corner Office lost track of which files in ${home} are yours, so ${agent.displayName} in the sandbox won't start. Files ${agent.displayName} could load were moved aside and nothing was deleted. Review ${home}, then delete this workspace's sandbox to reset.`
+            : notice.pinBroken
+            ? `A folder in ${home} was replaced while a sandbox session was open, so Corner Office couldn't finish checking it. Nothing was deleted. Check ${home}, then Start the sandbox again. If it still won't start, delete this workspace's sandbox to reset.`
+            : notice.checkFailed
+            ? `Corner Office couldn't check your ${agent.displayName} sign-in file, so it left the file where it is. ${agent.displayName} won't start in the sandbox again until the check can run. Make sure the sign-in file in ${home} is a normal readable file, then Start again.`
             : `${agent.displayName} in the sandbox left more in ${home} than Corner Office can check at once. New files that ${agent.displayName} could load were moved aside, nothing was deleted. ${agent.displayName} won't start in the sandbox again until the check can finish.`,
         })
         return

@@ -254,13 +254,13 @@ describe('agent-named dialogs and prompts (#0037 D11, UX-M5)', () => {
     expect(recreateTitle(true, 'codex')).toBe('Create the Codex sandbox?')
   })
 
-  it('the image reason reads "The sandbox image was updated."', () => {
-    expect(RECREATE_REASON_COPY.image).toBe('The sandbox image was updated.')
+  it('the image reason reads "The sandbox image was updated with new tools."', () => {
+    expect(RECREATE_REASON_COPY.image).toBe('The sandbox image was updated with new tools.')
   })
 
   it('deleteConfirmCopy names every agent\'s containers and says the other sign-ins stay', () => {
     expect(deleteConfirmCopy()).toBe(
-      'Deletes the sandbox worktree and its Claude Code and Codex containers. Your Codex sign-in stays on this computer.',
+      'Deletes the sandbox worktree and its Claude Code, Codex and Pi containers. Your Codex and Pi sign-in stays on this computer.',
     )
   })
 

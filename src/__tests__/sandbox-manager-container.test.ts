@@ -1523,6 +1523,6 @@ describe('per-agent containers (D4)', () => {
     expect(await createSandboxManager(h.makeDeps({ docker })).delete('myslug', false)).toEqual({ ok: true })
 
     const removed = docker.calls.filter((c) => c.args[0] === 'rm').map((c) => c.args[c.args.length - 1])
-    expect(removed).toEqual([CLAUDE_NAME, CODEX_NAME])
+    expect(removed).toEqual([CLAUDE_NAME, CODEX_NAME, containerName('myslug', 'pi')])
   })
 })

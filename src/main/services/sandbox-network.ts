@@ -2,7 +2,7 @@ import log from 'electron-log/main'
 import { DockerError, describeDockerError } from './docker-runner'
 import type { DockerRunner } from './docker-runner'
 import { containerName, firewallInitArgv, blockedPollArgv, FIREWALL_INIT_TIMEOUT_MS } from './sandbox-spec'
-import { parseQueryLog } from './sandbox-allowlist'
+import { firewallStdin, parseQueryLog } from './sandbox-allowlist'
 import type { BlockedEntry } from '../types/sandbox'
 
 // ---------------------------------------------------------------------------
@@ -22,11 +22,37 @@ export const BLOCKED_CAP = 200
 
 export type LiveUpdateStatus = 'ok' | 'failed'
 
+/** What a firewall that predates the `lan` flag says about the first flagged line (exit 2 before any rule changes). */
+const OLD_FIREWALL_STDERR = 'invalid domain on line'
+const LAN_LINE_RE = / lan$/m
+
+/**
+ * Runs `init-firewall.sh allowlist` with the flagged list (`<domain>` or `<domain> lan`). An image whose firewall predates
+ * the flag rejects it with exit 2 and "invalid domain on line" before touching any rule; only then, and only when a `lan`
+ * line was sent, it runs once more with the plain list (LAN names then don't resolve, everything else works). Any other
+ * failure throws as before. Returns `true` when the fallback was used.
+ */
+export async function runFirewallInit(docker: DockerRunner, c: string, effective: readonly string[], user: readonly string[], slug: string): Promise<boolean> {
+  const stdin = firewallStdin(effective, user)
+  try {
+    await docker.run(firewallInitArgv(c, 'allowlist'), { stdin, timeoutMs: FIREWALL_INIT_TIMEOUT_MS })
+    return false
+  } catch (err) {
+    const oldFirewall = err instanceof DockerError && err.exitCode === 2 && err.stderrTail.includes(OLD_FIREWALL_STDERR) && LAN_LINE_RE.test(stdin)
+    if (!oldFirewall) throw err
+  }
+  log.info(`[sandbox-network] ${slug}: the container's firewall predates LAN support; LAN names need an image rebuild`)
+  await docker.run(firewallInitArgv(c, 'allowlist'), { stdin: effective.join('\n'), timeoutMs: FIREWALL_INIT_TIMEOUT_MS })
+  return true
+}
+
 export interface SandboxNetworkDeps {
   docker: DockerRunner
   now: () => number
   /** The effective allowlist for `slug`, read when the debounce fires so the last change wins. */
   effectiveAllowlist: (slug: string) => string[]
+  /** The user's own entries for `slug` (a subset of the effective list): these may resolve to private addresses. */
+  userAllowlist: (slug: string) => string[]
   /** True only for a running session in `allowlist` mode — the only kind a live update or poll applies to. */
   isLiveAllowlistSession: (slug: string) => boolean
   /** `sandbox:blocked`, debounced to 2 s. */
@@ -89,9 +115,8 @@ export function createSandboxNetwork(deps: SandboxNetworkDeps): SandboxNetworkSe
 
   async function runLiveUpdate(slug: string): Promise<void> {
     if (!deps.isLiveAllowlistSession(slug)) return
-    const list = deps.effectiveAllowlist(slug)
     try {
-      await docker.run(firewallInitArgv(containerFor(slug), 'allowlist'), { stdin: list.join('\n'), timeoutMs: FIREWALL_INIT_TIMEOUT_MS })
+      await runFirewallInit(docker, containerFor(slug), deps.effectiveAllowlist(slug), deps.userAllowlist(slug), slug)
     } catch (err) {
       if (!(err instanceof DockerError)) throw err
       // A failure before the script touches any rule leaves the previous rules active. Past that point DNS
