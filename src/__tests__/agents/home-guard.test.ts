@@ -650,6 +650,53 @@ describe('home guard engine: several roots', () => {
       expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 1, commandKey: true })
     })
 
+    it('open: with no prior baseline a planted command key is not blessed; the later full close finds it', () => {
+      plantCommand() // already there on the first (deferred) open: the live session may have written it
+      const cfg = config({ checkFile: authCheck() })
+
+      expect(openGuard(cfg, NOW, { deferFileCheck: true })).toEqual({ ok: true })
+      expect(readJson().checks).toEqual({})
+      expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 1, shown: 'agent/auth.json', commandKey: true })
+    })
+
+    it('open: a clean prior closed baseline keeps its checks, not the current file\'s', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      closeGuard(cfg, NOW)
+      expect(readJson()).toMatchObject({ state: 'closed', checks: { hadCommand: false } })
+      plantCommand() // after the close, before the deferred open
+
+      expect(openGuard(cfg, NOW, { deferFileCheck: true })).toEqual({ ok: true })
+      expect(readJson()).toMatchObject({ state: 'open', checks: { hadCommand: false } })
+      expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 1, commandKey: true })
+    })
+
+    it('delete: a violation is reset in place (same inode), a copy is kept, and the state is cleared', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const inode = fs.statSync(path.join(h, 'auth.json')).ino
+      const clearState = vi.fn()
+      const cfg = config({ checkFile: authCheck(), clearState })
+      openGuard(cfg, NOW)
+      plantCommand()
+
+      cleanupGuard(cfg, true, { deferFileCheck: true })
+
+      expect(fs.readFileSync(path.join(h, 'auth.json'), 'utf8')).toBe('{}')
+      expect(fs.statSync(path.join(h, 'auth.json')).ino).toBe(inode)
+      expect(quarantined().some((name) => name.startsWith('agent_auth.json-'))).toBe(true)
+      expect(clearState).toHaveBeenCalledWith(false)
+    })
+
+    it('delete: without a deferral the violation is moved', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      plantCommand()
+      cleanupGuard(cfg)
+      expect(fs.existsSync(path.join(h, 'auth.json'))).toBe(false)
+    })
+
     it('open: without a deferral the planted command is found at open', () => {
       fs.writeFileSync(path.join(h, 'auth.json'), '{}')
       const cfg = config({ checkFile: authCheck() })

@@ -1548,7 +1548,12 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
       try {
         // An agent with an after-stop sweep keeps its record unless its container is confirmed gone (SEC-M4).
         const containerAbsent = sandbox.afterStop ? (await observeContainer(containerName(slug, id))) === 'absent' : true
-        sandbox.cleanup(cleanupCtx, { containerAbsent })
+        // Another workspace's session of this agent shares the sign-in file's mount: a violation is reset in place, never moved.
+        const deferSignInCheck = await signInCheckDeferred(slug, id)
+        sandbox.cleanup(cleanupCtx, { containerAbsent, ...(deferSignInCheck ? { deferSignInCheck: true } : {}) })
+        // Delete took this workspace's guard state, so the check that waited can't stay with it: the marker keeps the sweep
+        // after a session end running until no session of the agent is live (see `sweepEndedSessions`).
+        if (deferSignInCheck) deferredSignInChecks.add(`${slug}:${id}`)
       } catch (err) {
         log.warn(`[sandbox-manager] ${id} cleanup failed during delete for ${slug}: ${String(err)}`)
       }
@@ -1588,8 +1593,8 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     log.warn(`[sandbox-manager] start failed for ${slug}: ${code}`)
     // Only a channel agent's start added a discovery source (step 6), so only its failure removes one.
     const addedSource = usesChannelPort(sessionAgentOf(slug))
-    sessionStates.delete(slug)
-    sessionModes.delete(slug)
+    forgetSession(slug)
+    kickDeferredSweep()
     if (removeSource && addedSource) discovery.removeSandboxSource(slug)
   }
 
@@ -1612,8 +1617,8 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
       // The container to stop is the preparing session's own (.codex for Codex), never a fixed Claude name.
       const c = containerName(opts.slug, sessionModes.get(opts.slug)?.agentId ?? opts.agentId)
       if (progress.preparing) {
-        sessionStates.delete(opts.slug)
-        sessionModes.delete(opts.slug)
+        forgetSession(opts.slug)
+        kickDeferredSweep()
       }
       if (progress.containerStarted) await stopBestEffort(c)
       if (progress.sourceAdded) discovery.removeSandboxSource(opts.slug)
@@ -1693,8 +1698,8 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     const specHashForPort = containerResult.ok ? containerResult.specHash : null
     if (!containerResult.ok) {
       if (containerResult.code === 'RECREATE_REQUIRED') {
-        sessionStates.delete(slug)
-        sessionModes.delete(slug)
+        forgetSession(slug)
+        kickDeferredSweep()
         return { ok: false, code: 'RECREATE_REQUIRED', detail: null }
       }
       if (containerResult.code === 'DOCKER_UNAVAILABLE') return failPreparing(slug, 'DOCKER_UNAVAILABLE', false)
@@ -1943,6 +1948,21 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     }
   }
 
+  /** The session is no longer tracked: its state and mode go. Every path that does this calls `kickDeferredSweep` after it. */
+  function forgetSession(slug: string): void {
+    sessionStates.delete(slug)
+    sessionModes.delete(slug)
+  }
+
+  /**
+   * A sign-in check that waited for a session (another workspace's sweep) runs now that it is no longer tracked. Started
+   * outside the slug's queue and never awaited; a failure is only logged.
+   */
+  function kickDeferredSweep(): void {
+    if (deferredSignInChecks.size === 0) return
+    void sweepEndedSessions().catch((err) => log.warn(`[sandbox-manager] deferred sign-in check failed: ${String(err)}`))
+  }
+
   async function runEnding(slug: string, unexpected: { exitCode: number | null } | null): Promise<void> {
     const agentId = sessionAgentOf(slug)
     const c = containerName(slug, agentId)
@@ -1998,15 +2018,9 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
       // SEC-M2: an unconfirmed stop stays non-idle (the agent may still be running) until the retry confirms it.
       // The agent stays recorded while the stop is unconfirmed: the retry must address the same container.
       if (stopUnconfirmed) sessionStates.set(slug, 'stop-unconfirmed')
-      else {
-        sessionStates.delete(slug)
-        sessionModes.delete(slug)
-      }
+      else forgetSession(slug)
       endings.delete(slug)
-      // A sign-in check that waited for this session (another workspace's sweep) runs now that it is no longer tracked.
-      if (deferredSignInChecks.size > 0) {
-        void sweepEndedSessions().catch((err) => log.warn(`[sandbox-manager] deferred sign-in check failed: ${String(err)}`))
-      }
+      kickDeferredSweep()
       // 7.
       pushChanged(slug)
       log.info(`[sandbox-manager] ending complete for ${slug} (${stopUnconfirmed ? 'stop unconfirmed' : 'stopped'})`)
@@ -2030,8 +2044,8 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
       }
       if (observed !== 'stopped' && observed !== 'absent') return false // still running, or the daemon can't say
       await runAfterStop(slug, agentId) // the stop is confirmed only now
-      sessionStates.delete(slug)
-      sessionModes.delete(slug)
+      forgetSession(slug)
+      kickDeferredSweep()
       pushChanged(slug)
       return true
     })
@@ -2209,6 +2223,16 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
           await runAfterStop(slug, agentId)
         })
       }
+    }
+    // A marker left by a Delete has no workspace to sweep: it goes once no session of its agent runs, after the sweep above
+    // gave every other workspace's open baseline its full check.
+    const known = new Set(stateSlugs())
+    for (const key of [...deferredSignInChecks]) {
+      const cut = key.lastIndexOf(':')
+      const slug = key.slice(0, cut)
+      const agentId = key.slice(cut + 1) as AgentId
+      if (known.has(slug)) continue
+      if (!(await signInCheckDeferred(slug, agentId))) deferredSignInChecks.delete(key)
     }
   }
 

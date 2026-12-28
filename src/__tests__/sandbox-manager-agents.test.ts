@@ -348,6 +348,57 @@ describe('ending a session', () => {
       expect(codexAfterStop).toHaveBeenCalledWith(expect.objectContaining({ deferSignInCheck: true }))
     })
 
+    it('an unconfirmed stop that resolves later triggers the deferred sweep', async () => {
+      const h = prepared()
+      const { deps, other } = twoWorkspaces(h, true)
+      const manager = createSandboxManager(deps)
+      await manager.startSession(h.opts({ agentId: 'codex' }))
+      codexSweepPending.mockReturnValue(true)
+      // The deferred check of the resolved stop leaves work pending; the other workspace has stopped by the sweep that follows.
+      codexAfterStop.mockImplementationOnce(() => {
+        other.running = false
+        return { quarantined: 0, shown: null, destination: null }
+      })
+      codexAfterStop.mockImplementationOnce(() => {
+        codexSweepPending.mockReturnValue(false)
+        return { quarantined: 0, shown: null, destination: null }
+      })
+      h.docker.script(['inspect'], { result: { stdout: inspectJson(true), stderr: '', exitCode: 0 } })
+      vi.useFakeTimers({ toFake: ['setTimeout'] })
+      const ending = manager.endSession('myslug')
+      await vi.advanceTimersByTimeAsync(1_000)
+      await ending
+      expect(manager.isBusy('myslug')).toBe(true)
+      expect(codexAfterStop).not.toHaveBeenCalled()
+
+      h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.advanceTimersByTimeAsync(100)
+
+      expect(manager.isBusy('myslug')).toBe(false)
+      expect(codexAfterStop).toHaveBeenCalledTimes(2)
+      expect(codexAfterStop.mock.calls[0]).toEqual([expect.objectContaining({ deferSignInCheck: true })])
+      expect(codexAfterStop.mock.calls[1]).toEqual([expect.not.objectContaining({ deferSignInCheck: true })])
+    })
+
+    it('Delete passes the deferral to cleanup while the other workspace runs, and not otherwise', async () => {
+      const h = prepared()
+      await prepareWorktree(h)
+      const { deps, other } = twoWorkspaces(h, true)
+      const manager = createSandboxManager(deps)
+
+      expect(await manager.delete('myslug', false)).toEqual({ ok: true })
+      expect(codexCleanup).toHaveBeenCalledWith(expect.objectContaining({ slug: 'myslug' }), { containerAbsent: true, deferSignInCheck: true })
+
+      codexCleanup.mockClear()
+      other.running = false
+      const h2 = prepared()
+      await prepareWorktree(h2)
+      const { deps: deps2 } = twoWorkspaces(h2, false)
+      expect(await createSandboxManager(deps2).delete('myslug', false)).toEqual({ ok: true })
+      expect(codexCleanup).toHaveBeenCalledWith(expect.objectContaining({ slug: 'myslug' }), { containerAbsent: true })
+    })
+
     it('passes the deferral to prepare when it starts while the other workspace runs', async () => {
       const h = prepared()
       const { deps } = twoWorkspaces(h, true)

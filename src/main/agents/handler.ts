@@ -91,7 +91,7 @@ export interface AgentHandler {
      * Delete: remove this agent's files in S. `containerAbsent` is false when the agent's container could not be
      * confirmed removed: an agent with an after-stop sweep must then leave its sweep record for a later reconcile.
      */
-    cleanup(ctx: SandboxCtx, opts?: { containerAbsent: boolean }): void
+    cleanup(ctx: SandboxCtx, opts?: { containerAbsent: boolean; deferSignInCheck?: boolean }): void
     /**
      * The agent's guard checks a sign-in file that every sandbox of the agent shares. The manager then sets
      * `ctx.deferSignInCheck` for `prepare` and `afterStop` while another workspace's sandbox of this agent runs.

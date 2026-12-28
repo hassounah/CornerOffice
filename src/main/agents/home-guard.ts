@@ -638,7 +638,9 @@ export function openGuard(cfg: GuardConfig, now: number = Date.now(), opts: Guar
     }
     // The baseline first, then the marker: a failure in between must not leave a marker with no baseline, which reads as a lost one.
     const next = takeBaseline(cfg, 'open')
-    if (outcome.fileCheckDeferred && kept?.checks !== undefined) next.checks = kept.checks
+    // While deferred the live session may have planted a command key in the shared file, so the current file is never
+    // blessed: the recorded checks (open or closed baseline) stay, or, with none, `{}` makes any command key new at the later check.
+    if (opts.deferFileCheck && cfg.checkFile) next.checks = (kept?.checks ?? {}) as Record<string, unknown>
     writeBaseline(baselinePath(cfg), next)
     const marker = writeOwnedFile(activePath(cfg), '', 0o600, `the ${cfg.agentName} guard marker`)
     if (!marker.ok) throw new Error(marker.detail)
@@ -684,7 +686,7 @@ export function guardIsOpen(cfg: GuardConfig): boolean {
  * When the container is not confirmed gone it may still be running: nothing is swept or closed, the baseline stays
  * `open`, and reconcile sweeps once the container is down.
  */
-export function cleanupGuard(cfg: GuardConfig, containerAbsent = true): void {
+export function cleanupGuard(cfg: GuardConfig, containerAbsent = true, opts: GuardRunOptions = {}): void {
   const { slug, logTag } = cfg
   if (!containerAbsent) {
     log.warn(`${logTag} the ${cfg.agentName} container for ${slug} is not confirmed removed; the guard baseline is kept open`)
@@ -693,7 +695,8 @@ export function cleanupGuard(cfg: GuardConfig, containerAbsent = true): void {
   }
   let swept = true
   try {
-    const outcome = sweepIfNeeded(cfg, Date.now())
+    // Deferred (another session of the agent shares the sign-in file's mount): a violation is reset in place, never moved.
+    const outcome = sweepIfNeeded(cfg, Date.now(), opts.deferFileCheck)
     if (outcome.quarantined > 0) log.info(`${logTag} delete sweep for ${slug} quarantined ${outcome.quarantined} entries`)
     // A lost baseline alone does not stop Delete: everything the sweep could see has been moved, and the state (marker
     // included) goes, which is the way back to a working sandbox. A walk over its bounds does stop it.

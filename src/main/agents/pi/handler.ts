@@ -31,7 +31,7 @@ export const PI_HANDLER = defineAgent('pi', {
       if (permissionMode !== 'skip') throw new Error('pi: the sandbox only offers skip permissions')
       return piLaunch(paths, slug)
     },
-    cleanup: ({ paths, slug }, opts) => cleanupPiSession(paths, slug, opts?.containerAbsent ?? true),
+    cleanup: ({ paths, slug }, opts) => cleanupPiSession(paths, slug, opts?.containerAbsent ?? true, { deferFileCheck: opts?.deferSignInCheck }),
     // The sign-in file is shared by every Pi sandbox: while another one runs, its check waits (the baseline stays open).
     defersSignInCheck: true,
     afterStop: ({ paths, slug, deferSignInCheck }) => closePiGuard(paths, slug, Date.now(), { deferFileCheck: deferSignInCheck }),

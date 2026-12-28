@@ -282,8 +282,8 @@ export function piGuardIsOpen(paths: SandboxPaths, slug: string): boolean {
   return guardIsOpen(piGuardConfig(paths, slug))
 }
 
-export function cleanupPiSession(paths: SandboxPaths, slug: string, containerAbsent = true): void {
-  cleanupGuard(piGuardConfig(paths, slug), containerAbsent)
+export function cleanupPiSession(paths: SandboxPaths, slug: string, containerAbsent = true, opts: GuardRunOptions = {}): void {
+  cleanupGuard(piGuardConfig(paths, slug), containerAbsent, opts)
 }
 
 /** `prepare('plan')` for Pi: the config, then the guard's open. The guard is last so its baseline includes what precreate added. */
