@@ -114,12 +114,7 @@ export function AgentPluginRow({ descriptor, status }: { descriptor: AgentDescri
                 return (
                   <div key={group.label} className="mt-2">
                     <p className="text-sm text-co-text-secondary">{group.label}</p>
-                    <pre
-                      aria-label={group.label}
-                      className="block font-mono text-sm text-amber-300 bg-black/30 rounded px-2 py-1.5 mt-1 whitespace-pre-wrap"
-                    >
-                      {text}
-                    </pre>
+                    <pre className="block font-mono text-sm text-amber-300 bg-black/30 rounded px-2 py-1.5 mt-1 whitespace-pre-wrap">{text}</pre>
                     <CopyCommand command={text} label={`${group.label} commands`} showCommand={false} buttonClass={COPY_BUTTON_CLASS} />
                   </div>
                 )

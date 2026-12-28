@@ -33,7 +33,7 @@ export const PI_DESCRIPTOR = {
   homeEntries: ['.pi'],
   copy: {
     notFound:
-      '`pi` may not be installed. Install it with `curl -fsSL https://pi.dev/install.sh | sh`, or with `pnpm add -g @earendil-works/pi-coding-agent` to keep it out of folders sandbox sessions can change. If it is installed, add ~/.local/bin to your PATH.',
+      '`pi` may not be installed. Install it with `pnpm add -g @earendil-works/pi-coding-agent`, or `curl -fsSL https://pi.dev/install.sh | sh` (a folder sandbox sessions can change). If it is installed, add ~/.local/bin to your PATH.',
     reinstallCommand: 'pnpm add -g @earendil-works/pi-coding-agent',
     readiness: {
       'never-run': { message: 'Run Pi on this computer once first.', command: 'pi' },

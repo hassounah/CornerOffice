@@ -39,10 +39,14 @@ beforeEach(() => {
 describe('AgentPluginRow with installGroups', () => {
   it('renders each group as one labelled pre with its lines joined by newlines', () => {
     render(<AgentPluginRow descriptor={grouped} status={NOT_INSTALLED} />)
-    const terminal = screen.getByLabelText('In a terminal', { selector: 'pre' })
+    const row = screen.getByTestId('plugin-row-fake')
+    const [terminal, inside] = Array.from(row.querySelectorAll('pre'))
+    expect(row.querySelectorAll('pre')).toHaveLength(2)
     expect(terminal.textContent).toBe('pi install a\npi install b\npi install c\npi install d')
-    expect(terminal.tagName).toBe('PRE')
-    const inside = screen.getByLabelText('Inside Pi', { selector: 'pre' })
+    expect(terminal.hasAttribute('aria-label')).toBe(false)
+    // The visible group label sits directly before each block.
+    expect(terminal.previousElementSibling?.textContent).toBe('In a terminal')
+    expect(inside.previousElementSibling?.textContent).toBe('Inside Pi')
     expect(inside.textContent).toBe('/claude:plugin marketplace add x\n/claude:plugin install y')
     // No per-command code elements are left behind.
     expect(screen.getByTestId('plugin-row-fake').querySelectorAll('code')).toHaveLength(0)
@@ -65,7 +69,7 @@ describe('AgentPluginRow with installGroups', () => {
 
     rerender(<AgentPluginRow descriptor={grouped} status={INSTALLED} />)
     expect(screen.getByText('Baked into the sandbox image.')).toBeInTheDocument()
-    expect(screen.queryByLabelText('In a terminal', { selector: 'pre' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('plugin-row-fake').querySelector('pre')).toBeNull()
   })
 
   it('has no axe violations', async () => {

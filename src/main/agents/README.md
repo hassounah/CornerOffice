@@ -12,6 +12,8 @@ runtime plugin loading.
 | `types.ts`, `descriptors.ts` | Pure shared types and `AGENT_DESCRIPTORS`; derives `AgentId`, `AGENT_IDS`, `getDescriptor` |
 | `handler.ts` | `AgentHandler`, `defineAgent`, `assertArgvToken`, `assertAgentEnvName` |
 | `registry.ts` | `HANDLERS`, `getHandler`, `AGENT_SECRET_KEYS` |
+| `home-guard.ts` | The after-stop guard engine shared by agents whose sandbox can write a host home (baseline, sweep, quarantine) |
+| `home-mount.ts` | Agent-neutral helpers for mounting an agent's home: entry checks, `O_EXCL` precreate, owned-file writes, mount-source check, socket walk |
 | `<id>/descriptor.ts` | Names, capabilities, permission modes, `homeEntries`, user-facing copy |
 | `<id>/handler.ts` | Host argv, optional env re-admission, optional sandbox and plugin parts |
 
@@ -30,7 +32,9 @@ and each one needs a human, or a security review, to say yes.
 7. Update the expected derived hidden-segment allowlist in `src/__tests__/sandbox-paths.test.ts` (the `hiddenHomeSegments()` assertion; a security review reads that diff), and run `pnpm vitest run src/__tests__/sandbox-phase-a-golden.test.ts`: the golden fixture for Claude must not change.
 8. Run `pnpm vitest run src/__tests__/agents/contract.test.ts`, then add agent-specific tests.
 
-Re-check the read-only lists (the mounted `~/.pi` entries and the guard's name set) per Pi major version: a new Pi may load or write files they don't cover. The Docker test commands are in the Docker tests section.
+9. Re-check the read-only lists (the mounted `~/.pi` entries and the guard's name set) per Pi major version: a new Pi may load or write files they don't cover. The Docker test commands are in the Docker tests section.
+
+An agent with a plugin sets `plugin` in its descriptor: `installCommands` and `nextStep` are required. Optional: `inSandboxImage` (the plugin is baked into the sandbox image, so there is no per-session install there), `installGroups` (labelled command groups such as "In a terminal" and "Inside Pi", shown instead of `installCommands`) and `note` (one line under the status badge in both states).
 
 `defineAgent` fails at module load with a message naming the agent and the fix
 when the descriptor and handler disagree (for example sandbox modes without a
@@ -68,3 +72,5 @@ Codex is the smallest real agent, and the one to copy first. An agent starts hos
 - `codex/handler.ts`: `mounts` (read-write home, read-only overlays and every pre-existing guarded file), `launch` (the sqlite home env, no daemon, no approvals: the container is the boundary), `cleanup` (never follows a link, keeps the quarantine) and `afterStop`.
 - Isolation: a Codex container gets nothing of `~/.claude` except the shared `homunculus` subtree (a neutral mount, only when it is a real directory), and a Claude container gets nothing of `~/.codex`. The contract test checks this for every agent.
 - Also: the latest-at-build install in the Dockerfile, and the agent's hosts in `DEFAULT_ALLOWLIST` (`api.openai.com`, `chatgpt.com`, `auth.openai.com`).
+
+Pi follows the same shape. `pi/guard.ts` is a thin wrapper over the `home-guard.ts` engine, and its mount helpers come from `home-mount.ts`.
