@@ -5,8 +5,8 @@ import log from 'electron-log/main'
 import type { AgentConfigResult, QuarantineOutcome } from '../handler'
 import type { SandboxPaths } from '../../services/sandbox-paths'
 import { readRegularFileCappedSync } from '../../services/safe-fs'
-import { cleanupGuard, closeGuard, guardIsOpen, openGuard, type GuardConfig } from '../home-guard'
-import { PI_AGENT_READONLY, PI_HOME_READONLY, clearPiState, piStatePaths, preparePiConfig } from './sandbox-config'
+import { cleanupGuard, closeGuard, guardIsOpen, openGuard, type GuardConfig, type GuardRunOptions } from '../home-guard'
+import { PI_AGENT_READONLY, PI_HOME_READONLY, PI_TMP, clearPiState, piStatePaths, preparePiConfig } from './sandbox-config'
 
 // ---------------------------------------------------------------------------
 // pi/guard.ts — Pi's config for the shared guard engine (home-guard.ts; #0043 TRD §4.6).
@@ -36,7 +36,8 @@ const HOME_NAMES = lower(PI_HOME_READONLY)
 /** `P`'s link walk does not enter `agent` (it is walked as its own root) or the read-only entries. Exact names: they are directories. */
 const HOME_WALK_SKIP: ReadonlySet<string> = new Set([...PI_HOME_READONLY, 'agent'])
 /** `H`'s link walk enters only what is rw to the container and outside the list (BE-1). */
-const AGENT_WALK_SKIP: ReadonlySet<string> = new Set(PI_AGENT_READONLY)
+/** The list entries, plus `tmp`: the container gets its own (`S/pi-tmp`), so the host's is not the session's to change. */
+const AGENT_WALK_SKIP: ReadonlySet<string> = new Set([...PI_AGENT_READONLY, PI_TMP])
 /** `H`: everything host Pi loads. `sessions` is host Pi's own history (the container writes elsewhere). `trust.json` stays in (SEC-P9). */
 const AGENT_NAMES = lower(PI_AGENT_READONLY.filter((name) => name !== 'sessions'))
 
@@ -218,8 +219,8 @@ export function piGuardConfig(paths: SandboxPaths, slug: string): GuardConfig {
   }
 }
 
-export function openPiGuard(paths: SandboxPaths, slug: string, now: number = Date.now()): AgentConfigResult {
-  return openGuard(piGuardConfig(paths, slug), now)
+export function openPiGuard(paths: SandboxPaths, slug: string, now: number = Date.now(), opts: GuardRunOptions = {}): AgentConfigResult {
+  return openGuard(piGuardConfig(paths, slug), now, opts)
 }
 
 const AUTH_FILE = 'auth.json'
@@ -244,16 +245,8 @@ function authWasThere(paths: SandboxPaths, slug: string): boolean {
   }
 }
 
-/**
- * Host Pi migrates legacy files (oauth.json, settings apiKeys) into `auth.json` when it is ABSENT. A session that deleted
- * it is answered with an empty one (O_EXCL, 0600), so nothing is migrated, and the user is told to sign in again.
- */
-export function closePiGuard(paths: SandboxPaths, slug: string, now: number = Date.now()): QuarantineOutcome {
-  const file = path.join(paths.piAgentDir, AUTH_FILE)
-  const hadAuth = authWasThere(paths, slug)
-  const deleted = hadAuth && missing(file)
-  const outcome = closeGuard(piGuardConfig(paths, slug), now)
-  if (!hadAuth || !missing(file)) return outcome
+/** Puts an empty `auth.json` back (O_EXCL, 0600, never over an existing entry and never a directory). False when it could not. */
+function recreateAuthFile(file: string, slug: string): boolean {
   try {
     const fd = fs.openSync(file, 'wx', 0o600)
     try {
@@ -261,10 +254,24 @@ export function closePiGuard(paths: SandboxPaths, slug: string, now: number = Da
     } finally {
       fs.closeSync(fd)
     }
+    return true
   } catch (err) {
     log.warn(`[pi-guard] could not recreate auth.json for ${slug}: ${String(err)}`)
-    return deleted ? { ...outcome, incomplete: true } : outcome
+    return false
   }
+}
+
+/**
+ * Host Pi migrates legacy files (oauth.json, settings apiKeys) into `auth.json` when it is ABSENT. A session that deleted
+ * it is answered with an empty one (O_EXCL, 0600), so nothing is migrated, and the user is told to sign in again.
+ */
+export function closePiGuard(paths: SandboxPaths, slug: string, now: number = Date.now(), opts: GuardRunOptions = {}): QuarantineOutcome {
+  const file = path.join(paths.piAgentDir, AUTH_FILE)
+  const hadAuth = authWasThere(paths, slug)
+  const deleted = hadAuth && missing(file)
+  const outcome = closeGuard(piGuardConfig(paths, slug), now, opts)
+  if (!hadAuth || !missing(file)) return outcome
+  if (!recreateAuthFile(file, slug)) return deleted ? { ...outcome, incomplete: true } : outcome
   if (!deleted) return outcome
   log.warn('[pi-guard] auth-deleted')
   return { ...outcome, authRecreated: true }
@@ -280,7 +287,17 @@ export function cleanupPiSession(paths: SandboxPaths, slug: string, containerAbs
 }
 
 /** `prepare('plan')` for Pi: the config, then the guard's open. The guard is last so its baseline includes what precreate added. */
-export function preparePiSession(paths: SandboxPaths, slug: string): AgentConfigResult {
+export function preparePiSession(paths: SandboxPaths, slug: string, opts: GuardRunOptions = {}): AgentConfigResult {
   const config = preparePiConfig(paths, slug)
-  return config.ok ? openPiGuard(paths, slug) : config
+  if (!config.ok) return config
+  const opened = openPiGuard(paths, slug, Date.now(), opts)
+  if (!opened.ok) return opened
+  // The open sweep may have moved `auth.json` aside (a command key left by a missed stop). The mounts need the file, so
+  // put `{}` back, and open again so the baseline records it (the close then answers a later delete).
+  const file = path.join(paths.piAgentDir, AUTH_FILE)
+  if (!missing(file)) return opened
+  if (!recreateAuthFile(file, slug)) return { ok: false, detail: OPEN_REFUSED, ...(opened.quarantine ? { quarantine: opened.quarantine } : {}) }
+  const reopened = openPiGuard(paths, slug, Date.now(), opts)
+  if (!reopened.ok) return reopened.quarantine || !opened.quarantine ? reopened : { ...reopened, quarantine: opened.quarantine }
+  return opened
 }

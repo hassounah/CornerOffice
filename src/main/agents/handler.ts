@@ -18,6 +18,8 @@ export interface SandboxCtx {
   paths: SandboxPaths
   slug: string
   workTree: string
+  /** Set by the manager for an agent with `defersSignInCheck`, when a sandbox of the same agent runs in another workspace. */
+  deferSignInCheck?: boolean
 }
 export interface AgentMountSpec {
   source: string
@@ -47,7 +49,23 @@ export interface QuarantineOutcome {
   authRecreated?: boolean
   /** The guard's check of the sign-in file could not run, so the file was not moved and the check is not complete (Delete does not reset it). */
   checkFailed?: boolean
+  /** A root of the home was not the folder the guard recorded (it was replaced while a session was open). A nested one is moved aside whole. */
+  pinBroken?: boolean
 }
+/**
+ * A guard sweep that threw part-way (a failed rename). `outcome` is what it had already moved, marked `incomplete`, so the
+ * caller can still tell the user about those files. `cause` is the original error.
+ */
+export class GuardSweepError extends Error {
+  constructor(
+    readonly outcome: QuarantineOutcome,
+    cause: unknown,
+  ) {
+    super(`the guard sweep failed after moving ${outcome.quarantined} item(s): ${String(cause)}`, { cause })
+    this.name = 'GuardSweepError'
+  }
+}
+
 /** `code` ∈ descriptor.copy.readiness. */
 export type AgentReadiness = { ok: true } | { ok: false; code: string }
 
@@ -74,6 +92,11 @@ export interface AgentHandler {
      * confirmed removed: an agent with an after-stop sweep must then leave its sweep record for a later reconcile.
      */
     cleanup(ctx: SandboxCtx, opts?: { containerAbsent: boolean }): void
+    /**
+     * The agent's guard checks a sign-in file that every sandbox of the agent shares. The manager then sets
+     * `ctx.deferSignInCheck` for `prepare` and `afterStop` while another workspace's sandbox of this agent runs.
+     */
+    defersSignInCheck?: boolean
     /** Called by the manager only after a confirmed stop, and in reconcile. */
     afterStop?(ctx: SandboxCtx): QuarantineOutcome
     /** Pure: the user-visible path of this agent's quarantine folder when it holds something, which Delete keeps; else `null`. */

@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import fs from 'fs'
+import path from 'path'
 
 const mockLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }))
 vi.mock('electron-log/main', () => ({ default: mockLog }))
@@ -13,7 +14,7 @@ import { containerName } from '../main/services/sandbox-spec'
 import type { DockerRunner, DockerResult, DockerRunOpts } from '../main/services/docker-runner'
 import { AGENT_IDS } from '../main/agents/descriptors'
 import { HANDLERS } from '../main/agents/registry'
-import type { AgentConfigResult, AgentHandler, QuarantineOutcome } from '../main/agents/handler'
+import { GuardSweepError, type AgentConfigResult, type AgentHandler, type QuarantineOutcome } from '../main/agents/handler'
 import { cleanupHarness, setup, prepareRepo, NOT_FOUND_ERROR } from './helpers/sandbox-session-harness'
 import type { Harness } from './helpers/sandbox-session-harness'
 
@@ -240,6 +241,155 @@ describe('ending a session', () => {
 
     expect(manager.isBusy('myslug')).toBe(false)
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('codex afterStop failed for myslug'))
+  })
+
+  describe('the shared sign-in check while another workspace runs the same agent', () => {
+    const OTHER = containerName('other', 'codex')
+
+    /** Codex's stub handler, flagged as one whose guard checks a shared sign-in file; a second workspace 'other' exists. */
+    function twoWorkspaces(h: Harness, otherRunning: boolean, flagged = true) {
+      HANDLERS.codex = { ...HANDLERS.codex, sandbox: { ...HANDLERS.codex.sandbox!, ...(flagged ? { defersSignInCheck: true } : {}) } }
+      fs.mkdirSync(path.join(sandboxPaths(h.realHome).sandboxStateRoot, 'other'), { recursive: true })
+      const real = h.docker.run.bind(h.docker)
+      const inspected: string[] = []
+      const other = { running: otherRunning, throws: false }
+      vi.spyOn(h.docker, 'run').mockImplementation(async (args, opts) => {
+        if (args[0] === 'inspect' && args[args.length - 1] === OTHER) {
+          inspected.push(OTHER)
+          if (other.throws) throw new Error('boom')
+          return { stdout: inspectJson(other.running), stderr: '', exitCode: 0 }
+        }
+        return real(args, opts)
+      })
+      const facts = { path: h.repo, repoRootStatus: 'ok' as const }
+      return {
+        inspected,
+        other,
+        deps: h.makeDeps({
+          appState: { getWorkspace: (slug) => (slug === 'myslug' || slug === 'other' ? facts : undefined), getWorkspaceRoots: () => [h.repo] },
+        }),
+      }
+    }
+
+    it('tells afterStop to defer the check while the other workspace\'s container runs', async () => {
+      const h = prepared()
+      const { deps } = twoWorkspaces(h, true)
+      const manager = createSandboxManager(deps)
+      await manager.startSession(h.opts({ agentId: 'codex' }))
+      h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+
+      await manager.endSession('myslug')
+
+      expect(codexAfterStop).toHaveBeenCalledWith(expect.objectContaining({ slug: 'myslug', deferSignInCheck: true }))
+    })
+
+    it('runs the full check when the other workspace\'s container is stopped', async () => {
+      const h = prepared()
+      const { deps, inspected } = twoWorkspaces(h, false)
+      const manager = createSandboxManager(deps)
+      await manager.startSession(h.opts({ agentId: 'codex' }))
+      h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+
+      await manager.endSession('myslug')
+
+      expect(inspected.length).toBeGreaterThan(0)
+      expect(codexAfterStop).toHaveBeenCalledTimes(1)
+      expect(codexAfterStop.mock.calls[0]).toEqual([expect.not.objectContaining({ deferSignInCheck: true })])
+    })
+
+    it('never looks at other workspaces for an agent whose guard has no shared sign-in check', async () => {
+      const h = prepared()
+      const { deps, inspected } = twoWorkspaces(h, true, false)
+      const manager = createSandboxManager(deps)
+      await manager.startSession(h.opts({ agentId: 'codex' }))
+      h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+
+      await manager.endSession('myslug')
+
+      expect(inspected).toEqual([])
+      expect(codexAfterStop).toHaveBeenCalledTimes(1)
+    })
+
+    it('a deferred check runs again once the session has ended and the other workspace has stopped', async () => {
+      const h = prepared()
+      const { deps, other } = twoWorkspaces(h, true)
+      const manager = createSandboxManager(deps)
+      await manager.startSession(h.opts({ agentId: 'codex' }))
+      h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+      codexSweepPending.mockReturnValue(true)
+      // The first (deferred) sweep leaves the work pending; by the time it is retried the other workspace has stopped.
+      codexAfterStop.mockImplementationOnce(() => {
+        other.running = false
+        return { quarantined: 0, shown: null, destination: null }
+      })
+      codexAfterStop.mockImplementationOnce(() => {
+        codexSweepPending.mockReturnValue(false)
+        return { quarantined: 0, shown: null, destination: null }
+      })
+
+      await manager.endSession('myslug')
+      await vi.waitFor(() => expect(codexAfterStop).toHaveBeenCalledTimes(2))
+
+      expect(codexAfterStop.mock.calls[0]).toEqual([expect.objectContaining({ deferSignInCheck: true })])
+      expect(codexAfterStop.mock.calls[1]).toEqual([expect.not.objectContaining({ deferSignInCheck: true })])
+    })
+
+    it('when it cannot tell whether the other workspace runs, the stop still succeeds and the check is deferred', async () => {
+      const h = prepared()
+      const { deps, other } = twoWorkspaces(h, false)
+      const manager = createSandboxManager(deps)
+      await manager.startSession(h.opts({ agentId: 'codex' }))
+      h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+      other.throws = true
+
+      await expect(manager.endSession('myslug')).resolves.toBeUndefined()
+
+      expect(manager.isBusy('myslug')).toBe(false)
+      expect(codexAfterStop).toHaveBeenCalledWith(expect.objectContaining({ deferSignInCheck: true }))
+    })
+
+    it('passes the deferral to prepare when it starts while the other workspace runs', async () => {
+      const h = prepared()
+      const { deps } = twoWorkspaces(h, true)
+      const manager = createSandboxManager(deps)
+
+      await manager.startSession(h.opts({ agentId: 'codex' }))
+
+      expect(codexPrepare).toHaveBeenCalledWith(expect.objectContaining({ slug: 'myslug', deferSignInCheck: true }), 'plan')
+    })
+  })
+
+  it('an afterStop that throws raises a "couldn\'t finish checking" notice', async () => {
+    const h = prepared()
+    const notices: unknown[] = []
+    codexAfterStop.mockImplementationOnce(() => {
+      throw new Error('sweep failed')
+    })
+    const manager = createSandboxManager(h.makeDeps({ notify: (notice) => notices.push(notice) }))
+    await manager.startSession(h.opts({ agentId: 'codex' }))
+    h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+
+    await manager.endSession('myslug')
+
+    expect(notices.filter((n) => (n as { kind: string }).kind.startsWith('agent-'))).toEqual([{ kind: 'agent-guard-incomplete', slug: 'myslug', agentId: 'codex' }])
+  })
+
+  it('a sweep that failed part-way also reports the files it had moved', async () => {
+    const h = prepared()
+    const notices: unknown[] = []
+    codexAfterStop.mockImplementationOnce(() => {
+      throw new GuardSweepError(
+        { quarantined: 1, shown: 'hooks.json', destination: '~/.corner-office/sandbox/myslug/codex-quarantine/hooks.json-1', incomplete: true },
+        new Error('rename failed'),
+      )
+    })
+    const manager = createSandboxManager(h.makeDeps({ notify: (notice) => notices.push(notice) }))
+    await manager.startSession(h.opts({ agentId: 'codex' }))
+    h.docker.script(['inspect'], { result: { stdout: inspectJson(false), stderr: '', exitCode: 0 } })
+
+    await manager.endSession('myslug')
+
+    expect(notices.map((n) => (n as { kind: string }).kind).filter((k) => k.startsWith('agent-'))).toEqual(['agent-files-quarantined', 'agent-guard-incomplete'])
   })
 
   it('passes commandKey from the guard outcome through to the notice', async () => {

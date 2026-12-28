@@ -43,6 +43,7 @@ describe.skipIf(!process.env.CO_DOCKER_TESTS || !dockerOk())('Codex sandbox — 
         '.env': HOST_ENV,
         'AGENTS.md': 'host instructions\n',
         'hooks.json': '{"hooks":{}}\n',
+        'auth.json': '{}',
       },
     })
     // A fake daemon socket on the host side, in the directory the container must see empty.
@@ -83,6 +84,17 @@ describe.skipIf(!process.env.CO_DOCKER_TESTS || !dockerOk())('Codex sandbox — 
     const result = await agentSh(`echo x > "${identity.home}/.codex/hooks.json"`)
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).toMatch(/read-only file system/i)
+  })
+
+  it('auth.json is its own file mount: written in place it reaches the host, but it cannot be replaced, linked or removed (H1)', async () => {
+    const auth = `${identity.home}/.codex/auth.json`
+    const write = await agentSh(`printf '{"co":1}' > "${auth}" && echo ok`)
+    expect(write.stdout.trim()).toBe('ok')
+    expect(fs.readFileSync(path.join(rig.codexDir, 'auth.json'), 'utf8')).toBe('{"co":1}')
+    expect((await agentSh(`ln -sf /tmp/x "${auth}"`)).exitCode).not.toBe(0)
+    expect((await agentSh(`rm -f "${auth}"`)).exitCode).not.toBe(0)
+    expect((await agentSh(`mv "${auth}" "${auth}.old"`)).exitCode).not.toBe(0)
+    expect(fs.lstatSync(path.join(rig.codexDir, 'auth.json')).isFile()).toBe(true)
   })
 
   it('sessions/ stays writable', async () => {

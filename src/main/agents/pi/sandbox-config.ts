@@ -7,6 +7,7 @@ import { coHomeDisplay } from '../../services/app-home'
 import {
   couldNotCreate,
   ensureDir,
+  ensureFile,
   entryState,
   homeIsCaseInsensitive,
   homeIsRealDir,
@@ -79,6 +80,18 @@ export const PI_HOME_READONLY = PI_CONFIG_AND_CODE
 /** Dirs of `H` precreated 0700 when absent, so they are always mounted read-only (Codex does the same for plugins/skills/prompts/agents). */
 export const PI_HOST_DIRS = ['extensions', 'skills', 'prompts', 'themes', 'sessions'] as const
 
+/**
+ * Files of `H` that host Pi writes (a debug log and a crash record): precreated 0600 when absent and mounted read-only,
+ * so a link planted in the container can't make host Pi write through it. Container Pi writes to `I`, so it never needs them.
+ */
+const PI_HOST_FILES = ['pi-debug.log', 'crashes.json'] as const
+
+/** `H/tmp` is host Pi's scratch dir: the container gets its own per-workspace one (`S/pi-tmp`) over it. */
+export const PI_TMP = 'tmp'
+
+/** The sign-in file in `H`: mounted on its own, read-write, so the container can edit it but not replace or unlink it. */
+const AUTH_FILE = 'auth.json'
+
 const ENTRY_LABEL_HOME = '~/.pi'
 const ENTRY_LABEL_AGENT = '~/.pi/agent'
 
@@ -95,6 +108,7 @@ export function piStatePaths(paths: SandboxPaths, slug: string) {
   return {
     state,
     sessions: path.join(state, 'pi-sessions'),
+    tmp: path.join(state, 'pi-tmp'),
     quarantine: path.join(state, 'pi-quarantine'),
     baseline: path.join(state, 'pi-guard-baseline.json'),
     active: path.join(state, 'pi-guard-active'),
@@ -140,11 +154,15 @@ function ensureAuthFile(paths: SandboxPaths): AgentConfigResult {
   return state === 'ok' ? { ok: true } : state === 'missing' ? couldNotCreate(where) : invalid(problemDetail(where, state, 'file'))
 }
 
-/** Dirs of `H` that are always mounted read-only, precreated 0700 when absent; then `auth.json` when absent. */
+/** Dirs of `H` that are always mounted (read-only, or the `tmp` shadow) and the two host-written files, precreated when absent; then `auth.json` when absent. */
 export function precreatePiHome(paths: SandboxPaths): AgentConfigResult {
   if (!homesAreReal(paths)) return { ok: true }
-  for (const name of PI_HOST_DIRS) {
+  for (const name of [...PI_HOST_DIRS, PI_TMP]) {
     const result = ensureDir(path.join(paths.piAgentDir, name), 0o700, `${ENTRY_LABEL_AGENT}/${name}`)
+    if (!result.ok) return result
+  }
+  for (const name of PI_HOST_FILES) {
+    const result = ensureFile(path.join(paths.piAgentDir, name), 0o600, `${ENTRY_LABEL_AGENT}/${name}`)
     if (!result.ok) return result
   }
   return ensureAuthFile(paths)
@@ -168,7 +186,7 @@ export function precreatePiState(paths: SandboxPaths, slug: string): AgentConfig
   }
   const stateState = entryState(s.state, 'dir')
   if (stateState === 'symlink' || stateState === 'wrong-type') return invalid(problemDetail(stateWhere, stateState, 'dir'))
-  for (const target of [s.sessions, s.quarantine]) {
+  for (const target of [s.sessions, s.tmp, s.quarantine]) {
     const result = ensureDir(target, 0o700, `${stateWhere}/${path.basename(target)}`)
     if (!result.ok) return result
   }
@@ -179,7 +197,12 @@ export function precreatePiState(paths: SandboxPaths, slug: string): AgentConfig
 function verifyPiMountSources(paths: SandboxPaths): AgentConfigResult {
   const home = verifyMountSources(paths.piHome, ENTRY_LABEL_HOME, withKinds(PI_HOME_READONLY))
   if (!home.ok) return home
-  return verifyMountSources(paths.piAgentDir, ENTRY_LABEL_AGENT, withKinds(PI_AGENT_READONLY))
+  // `auth.json` is a file mount of its own, so it must be a regular file too (H1).
+  return verifyMountSources(paths.piAgentDir, ENTRY_LABEL_AGENT, [
+    ...withKinds([...PI_AGENT_READONLY, AUTH_FILE]),
+    ...PI_HOST_FILES.map((name) => ({ name, kind: 'file' as const })),
+    { name: PI_TMP, kind: 'dir' as const },
+  ])
 }
 
 /** `sessions/` can hold thousands of files: it is walked one level deep, with a larger budget. */
@@ -222,7 +245,8 @@ function socketInRoot(dir: string, label: string, skip: ReadonlySet<string>, rea
  */
 export function refusePiHostSockets(paths: SandboxPaths): AgentConfigResult {
   if (!homesAreReal(paths)) return { ok: true }
-  const inAgent = socketInRoot(paths.piAgentDir, ENTRY_LABEL_AGENT, new Set(), new Set(PI_AGENT_READONLY))
+  // `tmp` is shadowed in the container, so a socket in it is out of reach and a big one needn't refuse the start.
+  const inAgent = socketInRoot(paths.piAgentDir, ENTRY_LABEL_AGENT, new Set([PI_TMP]), new Set(PI_AGENT_READONLY))
   if (!inAgent.ok) return inAgent
   return socketInRoot(paths.piHome, ENTRY_LABEL_HOME, new Set(['agent']), new Set(PI_HOME_READONLY))
 }
@@ -254,6 +278,8 @@ function homeEntryBroken(paths: SandboxPaths): boolean {
   }
   return (
     broken(paths.piAgentDir, 'auth.json') ||
+    PI_HOST_FILES.some((name) => broken(paths.piAgentDir, name)) ||
+    broken(paths.piAgentDir, PI_TMP) ||
     PI_AGENT_READONLY.some((name) => broken(paths.piAgentDir, name)) ||
     PI_HOME_READONLY.some((name) => broken(paths.piHome, name))
   )
@@ -282,7 +308,7 @@ export function piReadiness(paths: SandboxPaths): AgentReadiness {
 
 /**
  * Pi's mounts (TRD §4.4), in this exact order (SEC-P1): `P` read-write, then `H` read-write over itself (so `H` is a
- * mountpoint the container can't rename or remove), then the read-only overlays, then the per-workspace sessions dir.
+ * mountpoint the container can't rename or remove), then `H/auth.json` read-write as a file, then the read-only overlays, then the per-workspace sessions dir.
  * Existing entries only, except the precreated dirs, which are always overlaid. A symlink is never a mount source.
  */
 export function piMounts(paths: SandboxPaths, slug: string): AgentMountSpec[] {
@@ -292,6 +318,10 @@ export function piMounts(paths: SandboxPaths, slug: string): AgentMountSpec[] {
     { source: paths.piHome, target: paths.piHome, readonly: false },
     { source: paths.piAgentDir, target: paths.piAgentDir, readonly: false },
   ]
+  // A file mount of its own: the container can write the sign-in in place, but can't `ln -sf` or `rm` it (the host's Pi
+  // would otherwise write its credentials through a planted link). Missing: no mount, and the sign-in check says so.
+  const authFile = path.join(paths.piAgentDir, AUTH_FILE)
+  if (entryState(authFile, 'file') === 'ok') mounts.push({ source: authFile, target: authFile, readonly: false })
   for (const name of PI_HOME_READONLY) {
     if (exists(paths.piHome, name)) mounts.push({ source: path.join(paths.piHome, name), target: path.join(paths.piHome, name), readonly: true })
   }
@@ -301,6 +331,11 @@ export function piMounts(paths: SandboxPaths, slug: string): AgentMountSpec[] {
       mounts.push({ source: path.join(paths.piAgentDir, name), target: path.join(paths.piAgentDir, name), readonly: true })
     }
   }
+  // The host-written files read-only, and a per-workspace scratch dir over `H/tmp` (as Codex does for its `tmp`).
+  for (const name of PI_HOST_FILES) {
+    mounts.push({ source: path.join(paths.piAgentDir, name), target: path.join(paths.piAgentDir, name), readonly: true })
+  }
+  mounts.push({ source: s.tmp, target: path.join(paths.piAgentDir, PI_TMP), readonly: false })
   mounts.push({ source: s.sessions, target: s.sessions, readonly: false })
   // Defense in depth behind prepare: never hand a symlink or wrong-type entry to a mount.
   const verified = verifyPiMountSources(paths)
@@ -319,7 +354,7 @@ export function piLaunch(paths: SandboxPaths, slug: string): { env: string[]; ar
 /** Removes the workspace's Pi state, without following a link. `pi-quarantine` is kept: "nothing was deleted" must stay true. */
 export function clearPiState(paths: SandboxPaths, slug: string, keepBaseline = false): void {
   const s = piStatePaths(paths, slug)
-  const targets = [s.sessions]
+  const targets = [s.sessions, s.tmp]
   if (!keepBaseline) targets.push(s.baseline, s.active)
   for (const target of targets) {
     fs.rmSync(target, { recursive: true, force: true }) // rmSync removes a symlink itself and never descends through it

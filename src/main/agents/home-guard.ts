@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import log from 'electron-log/main'
-import type { AgentConfigResult, QuarantineOutcome } from './handler'
+import { GuardSweepError, type AgentConfigResult, type QuarantineOutcome } from './handler'
 import { readRegularFileCappedSync } from '../services/safe-fs'
 import { coHomeDisplay } from '../services/app-home'
 import { writeOwnedFile } from './home-mount'
@@ -91,7 +91,8 @@ interface Pin {
 interface Baseline extends RootBaseline {
   state: BaselineState
   more?: RootBaseline[]
-  pins?: Pin[]
+  /** One per root. `null`: that root was swapped and moved aside (or is gone), so it is not checked until the next baseline re-records it. */
+  pins?: (Pin | null)[]
   checks?: Record<string, unknown>
 }
 
@@ -161,9 +162,9 @@ function readBaseline(file: string, cfg: GuardConfig): Baseline | null {
       const valid =
         Array.isArray(pins) &&
         pins.length === cfg.roots.length &&
-        pins.every((p) => isPlainObject(p) && typeof p.dev === 'number' && typeof p.ino === 'number')
+        pins.every((p) => p === null || (isPlainObject(p) && typeof p.dev === 'number' && typeof p.ino === 'number'))
       if (!valid) return null
-      baseline.pins = (pins as Pin[]).map((p) => ({ dev: p.dev, ino: p.ino }))
+      baseline.pins = (pins as (Pin | null)[]).map((p) => (p === null ? null : { dev: p.dev, ino: p.ino }))
     }
     if (cfg.checkFile && isPlainObject(checks)) baseline.checks = checks
     return baseline
@@ -348,7 +349,16 @@ function fileVerdict(cfg: GuardConfig, check: GuardFileCheck, file: string, reco
 }
 
 /** A sweep's outcome; `overflowed` (only when true) says the link walk went over its bounds, which Delete must not paper over. */
-type SweepOutcome = QuarantineOutcome & { overflowed?: true; pinBroken?: true }
+type SweepOutcome = QuarantineOutcome & { overflowed?: true; fileCheckDeferred?: true }
+
+/**
+ * Per-call options. `deferFileCheck`: skip the one file check (its read, its move) because another session of the same
+ * agent is running and shares that file: moving it would leave that session's file mount on a stale inode. The baseline
+ * is then left `open` on close, and an open keeps the recorded check baseline, so the check still runs later.
+ */
+export interface GuardRunOptions {
+  deferFileCheck?: boolean
+}
 
 /**
  * Moves out of the root every new top-level entry that is in the name set or is a symlink, and every baselined file or
@@ -361,7 +371,29 @@ type SweepOutcome = QuarantineOutcome & { overflowed?: true; pinBroken?: true }
  * check still runs in full, plus every top-level directory that is not in the baseline (it may hold links the walk
  * could not see) is moved, and the outcome is `incomplete`.
  */
-function sweep(cfg: GuardConfig, baseline: Baseline, now: number, untrusted = false): SweepOutcome {
+function sweep(cfg: GuardConfig, baseline: Baseline, now: number, untrusted = false, deferFileCheck = false): SweepOutcome {
+  const moved: Moved[] = []
+  try {
+    return sweepInto(cfg, baseline, now, untrusted, moved, deferFileCheck)
+  } catch (err) {
+    // A failed move part-way: what was moved before it travels with the error, so the user still hears of those files.
+    throw new GuardSweepError(summarize(cfg, moved, { incomplete: true, ...(untrusted ? { lostBaseline: true } : {}) }), err)
+  }
+}
+
+type Moved = { shown: string | null; destination: string }
+
+/** The outcome for what a sweep moved (`moved`, in order) and the flags it set. */
+function summarize(cfg: GuardConfig, moved: readonly Moved[], flag: Partial<SweepOutcome>): SweepOutcome {
+  if (moved.length === 0) return { ...NO_QUARANTINE, ...flag }
+  if (moved.length === 1) return { quarantined: 1, shown: moved[0].shown, destination: moved[0].destination, ...flag }
+  // Several files: the folder, when every one of them went there (none was renamed in place across a filesystem).
+  const folder = `${coHomeDisplay()}/sandbox/${cfg.slug}/${path.basename(cfg.state.quarantineDir)}/`
+  const allInFolder = moved.every((m) => m.destination.startsWith(folder))
+  return { quarantined: moved.length, shown: null, destination: allInFolder ? folder : null, ...flag }
+}
+
+function sweepInto(cfg: GuardConfig, baseline: Baseline, now: number, untrusted: boolean, moved: Moved[], deferFileCheck: boolean): SweepOutcome {
   const { slug, logTag } = cfg
   const quarantineDir = cfg.state.quarantineDir
   const stat = fs.lstatSync(quarantineDir)
@@ -369,16 +401,20 @@ function sweep(cfg: GuardConfig, baseline: Baseline, now: number, untrusted = fa
   // A lost baseline (`untrusted`) is checked as far as it can be, with an empty one, and is just as incomplete.
   if (untrusted) log.warn(`${logTag} the guard baseline for ${slug} is missing or damaged; checking without it`)
 
-  const moved: { shown: string | null; destination: string }[] = []
   const movedTop = cfg.roots.map(() => new Set<string>())
   let unsafeCount = 0
   let overflowed = false
   let pinBroken = false
   let commandKey = false
   let checkFailed = false
+  let recordUnpinned = false
+  let fileCheckDeferred = false
 
-  /** Moves `rel` (relative to root `i`) into the quarantine folder; names from roots after the first carry the root's label. */
-  const quarantine = (i: number, rel: string): void => {
+  /**
+   * Moves `rel` (relative to root `i`) into the quarantine folder; names from roots after the first carry the root's label.
+   * `whole` is a nested root moved out of its parent: it has no name to show (the notice says a folder was replaced).
+   */
+  const quarantine = (i: number, rel: string, whole = false): void => {
     const root = cfg.roots[i]
     const source = path.join(root.dir, rel)
     const name = path.basename(rel)
@@ -400,12 +436,54 @@ function sweep(cfg: GuardConfig, baseline: Baseline, now: number, untrusted = fa
     if (top) movedTop[i].add(rel)
     log.info(`${logTag} quarantined ${JSON.stringify(rel)} (${root.label}) for ${slug}`)
     // Only a top-level name can be put back as `<root>/<name>`; a nested one is shown by count and folder.
-    moved.push({ shown: safe && top ? (i === 0 ? name : `${root.label}/${name}`) : null, destination })
+    moved.push({ shown: !whole && safe && top ? (i === 0 ? name : `${root.label}/${name}`) : null, destination })
+  }
+
+  /**
+   * Keeps the inode of a regular file that another session has mounted: its contents go to the quarantine folder (0600,
+   * O_EXCL, never over an existing name), then the original is emptied to `{}` through one O_NOFOLLOW descriptor.
+   * False (nothing changed) for anything that is not a regular file: the caller moves that aside as usual.
+   */
+  const neutralizeInPlace = (i: number, rel: string): boolean => {
+    const root = cfg.roots[i]
+    const source = path.join(root.dir, rel)
+    const { O_RDWR, O_NOFOLLOW, O_WRONLY, O_CREAT, O_EXCL } = fs.constants
+    let fd: number
+    try {
+      fd = fs.openSync(source, O_RDWR | O_NOFOLLOW)
+    } catch {
+      return false
+    }
+    try {
+      if (!fs.fstatSync(fd).isFile()) return false
+      const content = fs.readFileSync(fd)
+      const prefix = i === 0 ? '' : `${root.label}_`
+      const flat = `${prefix}${rel.split('/').join('_')}`
+      const safe = SAFE_NAME_RE.test(flat)
+      const destName = safe ? freeName(quarantineDir, `${flat}-${now}`) : freeName(quarantineDir, `${now}-${++unsafeCount}`)
+      const copy = fs.openSync(path.join(quarantineDir, destName), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+      try {
+        fs.writeSync(copy, content)
+      } finally {
+        fs.closeSync(copy)
+      }
+      fs.ftruncateSync(fd, 0)
+      fs.writeSync(fd, '{}', 0)
+      log.info(`${logTag} reset ${JSON.stringify(rel)} (${root.label}) in place for ${slug}`)
+      moved.push({ shown: safe && rel === path.basename(rel) ? (i === 0 ? rel : `${root.label}/${rel}`) : null, destination: `${coHomeDisplay()}/sandbox/${slug}/${path.basename(quarantineDir)}/${destName}` })
+      return true
+    } finally {
+      fs.closeSync(fd)
+    }
   }
 
   // Root pins (SEC-P1): a root that is no longer the directory that was recorded is not swept by path. A swapped nested
   // root is moved out of its parent whole, and any root under a skipped one is skipped too. Every case is incomplete.
+  // A nested root that was moved aside (or is gone) is recorded as unpinned, so the start after it is not refused for ever:
+  // whatever the user puts there since is taken as theirs and re-recorded by the next baseline. A mismatch that is not
+  // explained by a move made here (the first root, or a root under a skipped one) stays refused.
   const skipped = new Set<number>()
+  const unpinned = new Set<number>()
   if (cfg.pinRoots && baseline.pins) {
     cfg.roots.forEach((root, i) => {
       const parent = parentRoot(cfg, i)
@@ -414,16 +492,26 @@ function sweep(cfg: GuardConfig, baseline: Baseline, now: number, untrusted = fa
         pinBroken = true
         return
       }
-      if (samePin(root.dir, baseline.pins![i])) return
+      const pin = baseline.pins![i]
+      if (pin === null) {
+        unpinned.add(i)
+        return
+      }
+      if (samePin(root.dir, pin)) return
       skipped.add(i)
       pinBroken = true
       log.warn(`${logTag} ${root.label} for ${slug} is not the directory that was recorded; not sweeping it`)
-      if (parent !== null && exists(root.dir)) quarantine(parent, path.basename(root.dir))
+      if (parent === null) return
+      if (exists(root.dir)) quarantine(parent, path.basename(root.dir), true)
+      baseline.pins![i] = null
+      recordUnpinned = true
     })
+    // Recorded now (the baseline stays `open`), so the moved-aside root is not moved again, and not refused again.
+    if (recordUnpinned) writeBaseline(baselinePath(cfg), baseline)
   }
 
   cfg.roots.forEach((root, i) => {
-    if (skipped.has(i)) return
+    if (skipped.has(i) || unpinned.has(i)) return
     const base: RootBaseline = i === 0 ? baseline : (baseline.more?.[i - 1] ?? { names: [], links: Object.create(null) as Record<string, string> })
     const baselineNames = new Set(base.names)
     const home = root.dir
@@ -480,9 +568,16 @@ function sweep(cfg: GuardConfig, baseline: Baseline, now: number, untrusted = fa
     if (check && check.root === i && !movedTop[i].has(check.name)) {
       const file = path.join(home, check.name)
       if (exists(file)) {
+        // Whatever the verdict, the live session can write the file again after this sweep: the baseline stays `open`
+        // (the marker) until a sweep runs with no live session of the agent.
+        if (deferFileCheck) {
+          fileCheckDeferred = true
+          log.info(`${logTag} the ${check.name} check for ${slug} is not final: another ${cfg.agentName} session is running`)
+        }
         const verdict = fileVerdict(cfg, check, file, baseline.checks)
         if (verdict === 'violated') {
-          quarantine(i, check.name)
+          // Deferred: the file is shared with a live session's mount, so it is reset in place (same inode) instead of moved.
+          if (!(deferFileCheck && neutralizeInPlace(i, check.name))) quarantine(i, check.name)
           commandKey = true
         } else if (verdict === 'failed') {
           checkFailed = true
@@ -497,13 +592,9 @@ function sweep(cfg: GuardConfig, baseline: Baseline, now: number, untrusted = fa
     ...(commandKey ? { commandKey: true } : {}),
     ...(checkFailed ? { checkFailed: true as const } : {}),
     ...(pinBroken ? { pinBroken: true as const } : {}),
+    ...(fileCheckDeferred ? { fileCheckDeferred: true as const } : {}),
   }
-  if (moved.length === 0) return { ...NO_QUARANTINE, ...flag }
-  if (moved.length === 1) return { quarantined: 1, shown: moved[0].shown, destination: moved[0].destination, ...flag }
-  // Several files: the folder, when every one of them went there (none was renamed in place across a filesystem).
-  const folder = `${coHomeDisplay()}/sandbox/${slug}/${path.basename(quarantineDir)}/`
-  const allInFolder = moved.every((m) => m.destination.startsWith(folder))
-  return { quarantined: moved.length, shown: null, destination: allInFolder ? folder : null, ...flag }
+  return summarize(cfg, moved, flag)
 }
 
 /** `base`, or `base.<n>` when something already has that name in `dir`: `renameSync` would silently replace it. */
@@ -520,11 +611,11 @@ function freeName(dir: string, base: string): string {
 }
 
 /** Sweeps against an `open` baseline, or against nothing when the baseline was lost; a closed baseline or a first run needs no sweep. */
-function sweepIfNeeded(cfg: GuardConfig, now: number): SweepOutcome {
+function sweepIfNeeded(cfg: GuardConfig, now: number, deferFileCheck = false): SweepOutcome {
   const { baseline, untrusted } = guardState(cfg)
   // `links: {}` too: with nothing known to be the user's, every symlink below the top level goes as well.
-  if (untrusted) return sweep(cfg, { state: 'open', names: [], links: Object.create(null) as Record<string, string> }, now, true)
-  return baseline?.state === 'open' ? sweep(cfg, baseline, now) : NO_QUARANTINE
+  if (untrusted) return sweep(cfg, { state: 'open', names: [], links: Object.create(null) as Record<string, string> }, now, true, deferFileCheck)
+  return baseline?.state === 'open' ? sweep(cfg, baseline, now, false, deferFileCheck) : NO_QUARANTINE
 }
 
 /**
@@ -532,26 +623,33 @@ function sweepIfNeeded(cfg: GuardConfig, now: number): SweepOutcome {
  * the current top-level names as `open`. Fails closed: if the guard cannot check, nothing starts. A lost baseline is
  * never replaced by one made from the current files, and what the sweep moved before a refusal travels with it.
  */
-export function openGuard(cfg: GuardConfig, now: number = Date.now()): AgentConfigResult {
+export function openGuard(cfg: GuardConfig, now: number = Date.now(), opts: GuardRunOptions = {}): AgentConfigResult {
   const { slug, logTag } = cfg
   let outcome: SweepOutcome | null = null
   try {
-    outcome = sweepIfNeeded(cfg, now)
+    // A deferred check is not blessed by this open: the new baseline keeps the recorded check baseline, so what the
+    // earlier session left in the file is still compared with what was there before it.
+    const kept = opts.deferFileCheck ? guardState(cfg).baseline : null
+    outcome = sweepIfNeeded(cfg, now, opts.deferFileCheck)
     // The check could not finish (too much to walk, or no baseline to compare with): the baseline stays as it was.
     if (outcome.incomplete) {
       log.warn(`${logTag} the ${cfg.homeName} for ${slug} could not be fully checked; nothing was started`)
       return { ok: false, detail: outcome.overflowed && cfg.overflowRefused ? cfg.overflowRefused : cfg.openRefused, quarantine: outcome }
     }
     // The baseline first, then the marker: a failure in between must not leave a marker with no baseline, which reads as a lost one.
-    writeBaseline(baselinePath(cfg), takeBaseline(cfg, 'open'))
+    const next = takeBaseline(cfg, 'open')
+    if (outcome.fileCheckDeferred && kept?.checks !== undefined) next.checks = kept.checks
+    writeBaseline(baselinePath(cfg), next)
     const marker = writeOwnedFile(activePath(cfg), '', 0o600, `the ${cfg.agentName} guard marker`)
     if (!marker.ok) throw new Error(marker.detail)
     return outcome.quarantined > 0 ? { ok: true, quarantine: outcome } : { ok: true }
   } catch (err) {
     log.warn(`${logTag} could not check the ${cfg.homeName} for ${slug}: ${String(err)}`)
-    // After a finished sweep, say what it moved and that the check did not complete.
-    const detail = err instanceof GuardOverflowError && cfg.overflowRefused ? cfg.overflowRefused : cfg.openRefused
-    return outcome ? { ok: false, detail, quarantine: { ...outcome, incomplete: true } } : { ok: false, detail }
+    // A sweep that threw part-way reports what it had moved; after a finished sweep, say what it moved and that the check did not complete.
+    const cause = err instanceof GuardSweepError ? err.cause : err
+    const partial = err instanceof GuardSweepError && err.outcome.quarantined > 0 ? err.outcome : outcome
+    const detail = cause instanceof GuardOverflowError && cfg.overflowRefused ? cfg.overflowRefused : cfg.openRefused
+    return partial ? { ok: false, detail, quarantine: { ...partial, incomplete: true } } : { ok: false, detail }
   }
 }
 
@@ -560,9 +658,11 @@ export function openGuard(cfg: GuardConfig, now: number = Date.now()): AgentConf
  * that throws leaves the baseline `open` for the next prepare. A sweep that finished but could not close (too much to
  * record, or a failed write) returns its outcome as `incomplete`, so the user hears of it; the baseline stays `open`.
  */
-export function closeGuard(cfg: GuardConfig, now: number = Date.now()): QuarantineOutcome {
-  const outcome = sweepIfNeeded(cfg, now)
+export function closeGuard(cfg: GuardConfig, now: number = Date.now(), opts: GuardRunOptions = {}): QuarantineOutcome {
+  const { fileCheckDeferred, ...outcome } = sweepIfNeeded(cfg, now, opts.deferFileCheck)
   if (outcome.incomplete) return outcome // what was found is moved and reported; the baseline stays `open` so the next check finishes the job
+  // The sign-in check did not run: the baseline stays `open` as the marker, so it runs when the last session ends or on the next reconcile.
+  if (fileCheckDeferred) return outcome
   try {
     writeBaseline(baselinePath(cfg), takeBaseline(cfg, 'closed'))
   } catch (err) {

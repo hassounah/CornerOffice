@@ -55,6 +55,7 @@ describe('codex sandbox handler: mounts', () => {
 
     expect(summary(mounts)).toEqual({
       '.codex': false,
+      '.codex/auth.json': false,
       '.codex/config.toml': true,
       '.codex/.env': true,
       '.codex/plugins': true,
@@ -95,6 +96,29 @@ describe('codex sandbox handler: mounts', () => {
       detail: '~/.codex/packages is a symbolic link. Replace it with a real file or folder, then Start again.',
     })
     expect(() => sandbox().mounts(ctx)).toThrow('~/.codex/packages is a symbolic link')
+  })
+
+  it('mounts auth.json as its own rw file right after ~/.codex, and skips it when absent', () => {
+    expect(sandbox().prepare(ctx, 'plan')).toEqual({ ok: true })
+    const mounts = sandbox().mounts(ctx)
+    expect(mounts[0].target).toBe(H)
+    expect(mounts[1]).toEqual({ source: path.join(H, 'auth.json'), target: path.join(H, 'auth.json'), readonly: false })
+
+    fs.rmSync(path.join(H, 'auth.json'))
+    expect(sandbox().mounts(ctx).map((m) => m.target)).not.toContain(path.join(H, 'auth.json'))
+    expect(fs.existsSync(path.join(H, 'auth.json'))).toBe(false) // never created
+  })
+
+  it('refuses a symlinked auth.json at prepare and at mounts()', () => {
+    fs.rmSync(path.join(H, 'auth.json'))
+    fs.writeFileSync(path.join(home, 'tok'), '{}')
+    fs.symlinkSync(path.join(home, 'tok'), path.join(H, 'auth.json'))
+
+    expect(sandbox().prepare(ctx, 'plan')).toEqual({
+      ok: false,
+      detail: '~/.codex/auth.json is a symbolic link. Replace it with a real file or folder, then Start again.',
+    })
+    expect(() => sandbox().mounts(ctx)).toThrow('~/.codex/auth.json is a symbolic link')
   })
 
   it('also mounts every pre-existing name-set file read-only over itself, but not absent names', () => {

@@ -55,7 +55,13 @@ describe('pi sandbox handler: mounts', () => {
     expect(mounts[1].readonly).toBe(false)
     const last = mounts[mounts.length - 1]
     expect(last).toMatchObject({ source: piStatePaths(ctx.paths, SLUG).sessions, readonly: false })
-    for (const m of mounts.slice(2, -1)) expect(m.readonly).toBe(true)
+    // auth.json is the one rw file mount, right after ~/.pi/agent; the rest are read-only overlays.
+    expect(targets[2]).toBe('.pi/agent/auth.json')
+    expect(mounts[2].readonly).toBe(false)
+    // Then the read-only overlays and host files, the per-workspace tmp shadow (rw), and the sessions dir last.
+    for (const m of mounts.slice(3, -2)) expect(m.readonly).toBe(true)
+    expect(mounts[mounts.length - 2]).toMatchObject({ source: piStatePaths(ctx.paths, SLUG).tmp, target: path.join(ctx.paths.piAgentDir, 'tmp'), readonly: false })
+    expect(targets).toEqual(expect.arrayContaining(['.pi/agent/pi-debug.log', '.pi/agent/crashes.json']))
     // The always-overlaid dirs are there after prepare precreated them.
     for (const name of ['extensions', 'skills', 'prompts', 'themes', 'sessions']) expect(targets).toContain(`.pi/agent/${name}`)
   })
@@ -67,11 +73,10 @@ describe('pi sandbox handler: mounts', () => {
     expect(new Set(targets).size).toBe(targets.length)
   })
 
-  it('mounts no ~/.claude or ~/.codex entry, and not auth.json (it stays in the rw ~/.pi/agent)', () => {
+  it('mounts no ~/.claude or ~/.codex entry', () => {
     sandbox().prepare(ctx, 'plan')
     const targets = sandbox().mounts(ctx).map((m) => rel(m.target))
     expect(targets.filter((t) => t.startsWith('.claude') || t.startsWith('.codex'))).toEqual([])
-    expect(targets).not.toContain('.pi/agent/auth.json')
   })
 
   it('overlays an existing ~/.pi/settings.json read-only (the project-local .pi)', () => {

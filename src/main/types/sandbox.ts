@@ -245,9 +245,17 @@ export type SandboxNotice =
       commandKey?: true
       /** Pi's sign-in file was deleted and an empty one put back; `count` then counts only the other files moved (may be 0). */
       authRecreated?: true
+      /** The folder the handler keeps its quarantine in, as the user sees it: named when several files went there (`destination` is null). */
+      folder?: string | null
+      /** A folder of the agent's home was replaced while the session was open and was moved aside whole. */
+      pinBroken?: true
     }
-  /** The agent's guard could not finish checking its home (too many entries to walk). Nothing was deleted; it checks again later. */
-  | { kind: 'agent-guard-incomplete'; slug: string; agentId: AgentId; lostBaseline?: boolean }
+  /**
+   * The agent's guard could not finish checking its home. Nothing was deleted. The cause picks the sentence: `lostBaseline`
+   * (its record was lost), `pinBroken` (a folder was replaced), `checkFailed` (the sign-in file check could not run);
+   * none of them is too much to check at once.
+   */
+  | { kind: 'agent-guard-incomplete'; slug: string; agentId: AgentId; lostBaseline?: boolean; pinBroken?: true; checkFailed?: true }
 
 // ── Push payloads ───────────────────────────────────────────────────────────
 

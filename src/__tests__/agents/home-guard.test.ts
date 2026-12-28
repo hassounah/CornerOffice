@@ -8,6 +8,7 @@ vi.mock('electron-log/main', () => ({ default: { info: vi.fn(), warn: vi.fn(), e
 import { codexGuardConfig } from '../../main/agents/codex/guard'
 import { cleanupGuard, closeGuard, guardIsOpen, openGuard } from '../../main/agents/home-guard'
 import type { GuardConfig } from '../../main/agents/home-guard'
+import { GuardSweepError } from '../../main/agents/handler'
 import { GUARD_ACTIVE_FILE, GUARD_BASELINE_FILE, SOCKET_WALK_SKIP, codexStatePaths, inGuardNameSet } from '../../main/agents/codex/sandbox-config'
 import type { SandboxPaths } from '../../main/services/sandbox-paths'
 
@@ -356,6 +357,29 @@ describe('home guard engine: several roots', () => {
       expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 0, incomplete: true })
     })
 
+    it('a missing nested root, then recreated by the user: the next open is not refused for ever, and re-pins', () => {
+      const cfg = config({ pinRoots: true })
+      openGuard(cfg, NOW)
+      fs.rmSync(h, { recursive: true })
+      expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 0, incomplete: true, pinBroken: true })
+      expect((readJson().pins as unknown[])[1]).toBeNull()
+
+      fs.mkdirSync(h)
+      fs.writeFileSync(path.join(h, 'settings.json'), 'restored')
+      expect(openGuard(cfg, NOW)).toEqual({ ok: true })
+      expect(fs.existsSync(path.join(h, 'settings.json'))).toBe(true)
+      expect((readJson().pins as unknown[]).every((pin) => pin !== null)).toBe(true)
+    })
+
+    it('a first root that does not match its pin stays refused (an unexplained mismatch is not forgiven)', () => {
+      const cfg = config({ pinRoots: true })
+      openGuard(cfg, NOW)
+      fs.renameSync(p, path.join(tmp, 'old-p'))
+      fs.mkdirSync(h, { recursive: true })
+      expect(openGuard(cfg, NOW)).toMatchObject({ ok: false })
+      expect(openGuard(cfg, NOW)).toMatchObject({ ok: false })
+    })
+
     it('unchanged pins sweep as usual', () => {
       const cfg = config({ pinRoots: true })
       openGuard(cfg, NOW)
@@ -515,6 +539,185 @@ describe('home guard engine: several roots', () => {
       fs.mkdirSync(path.join(p, 'newdir'))
       closeGuard(cfg, NOW)
       expect(fs.existsSync(path.join(p, 'newdir'))).toBe(true)
+    })
+  })
+
+  describe('a deferred file check (another session shares the sign-in file)', () => {
+    const plantCommand = (): void => fs.writeFileSync(path.join(h, 'auth.json'), '!cmd')
+
+    it('close: a planted command is reset in place (same inode, {}), its copy is quarantined, and commandKey is reported', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const inode = fs.statSync(path.join(h, 'auth.json')).ino
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      plantCommand()
+      fs.writeFileSync(path.join(h, 'settings.json'), 'planted')
+
+      const outcome = closeGuard(cfg, NOW, { deferFileCheck: true })
+
+      expect(outcome).toMatchObject({ quarantined: 2, commandKey: true })
+      expect(outcome).not.toHaveProperty('fileCheckDeferred')
+      expect(fs.readFileSync(path.join(h, 'auth.json'), 'utf8')).toBe('{}')
+      expect(fs.statSync(path.join(h, 'auth.json')).ino).toBe(inode)
+      const copy = quarantined().find((name) => name.startsWith('agent_auth.json-'))
+      expect(copy).toBeDefined()
+      expect(fs.readFileSync(path.join(stateDir, 'quarantine', copy!), 'utf8')).toBe('!cmd')
+      expect(fs.statSync(path.join(stateDir, 'quarantine', copy!)).mode & 0o777).toBe(0o600)
+      // Not final: the live session can write the file again, so the baseline stays open until a sweep with no live session.
+      expect(readJson().state).toBe('open')
+    })
+
+    it('close: a command written again by the live session after the reset is found by the final sweep', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      plantCommand()
+      closeGuard(cfg, NOW, { deferFileCheck: true })
+      expect(fs.readFileSync(path.join(h, 'auth.json'), 'utf8')).toBe('{}')
+
+      plantCommand() // the other session, still running, rewrites it
+
+      expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 1, shown: 'agent/auth.json', commandKey: true })
+      expect(fs.existsSync(path.join(h, 'auth.json'))).toBe(false)
+      expect(readJson().state).toBe('closed')
+    })
+
+    it('close: a single reset reports the file by name', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      plantCommand()
+      expect(closeGuard(cfg, NOW, { deferFileCheck: true })).toMatchObject({ quarantined: 1, shown: 'agent/auth.json', commandKey: true })
+    })
+
+    it('close: a clean auth.json is left untouched and the baseline stays open for the later check', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      fs.writeFileSync(path.join(h, 'settings.json'), 'planted')
+
+      const outcome = closeGuard(cfg, NOW, { deferFileCheck: true })
+
+      expect(outcome).toMatchObject({ quarantined: 1, shown: 'agent/settings.json' })
+      expect(outcome.commandKey).toBeUndefined()
+      expect(fs.readFileSync(path.join(h, 'auth.json'), 'utf8')).toBe('{}')
+      expect(readJson().state).toBe('open')
+      expect(guardIsOpen(cfg)).toBe(true)
+      expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 0 })
+      expect(readJson().state).toBe('closed')
+    })
+
+    it('close: a symlink in place of auth.json is moved aside by the link pass, never followed or reset', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      fs.rmSync(path.join(h, 'auth.json'))
+      fs.writeFileSync(path.join(tmp, 'elsewhere'), '!cmd')
+      fs.symlinkSync(path.join(tmp, 'elsewhere'), path.join(h, 'auth.json'))
+
+      expect(closeGuard(cfg, NOW, { deferFileCheck: true })).toMatchObject({ quarantined: 1 })
+      expect(fs.existsSync(path.join(h, 'auth.json'))).toBe(false)
+      expect(fs.readFileSync(path.join(tmp, 'elsewhere'), 'utf8')).toBe('!cmd')
+    })
+
+    it('an absent auth.json has nothing to defer: the close completes', () => {
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      closeGuard(cfg, NOW, { deferFileCheck: true })
+      expect(readJson().state).toBe('closed')
+    })
+
+    it('open: a planted command is reset in place at once, not carried into the next session', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const inode = fs.statSync(path.join(h, 'auth.json')).ino
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      plantCommand()
+
+      expect(openGuard(cfg, NOW, { deferFileCheck: true })).toMatchObject({ ok: true, quarantine: { quarantined: 1, commandKey: true } })
+      expect(fs.readFileSync(path.join(h, 'auth.json'), 'utf8')).toBe('{}')
+      expect(fs.statSync(path.join(h, 'auth.json')).ino).toBe(inode)
+    })
+
+    it('open: a clean file keeps the recorded check baseline, so a later change is still compared with it', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+
+      expect(openGuard(cfg, NOW, { deferFileCheck: true })).toEqual({ ok: true })
+      expect(readJson().state).toBe('open')
+      plantCommand()
+      expect(closeGuard(cfg, NOW)).toMatchObject({ quarantined: 1, commandKey: true })
+    })
+
+    it('open: without a deferral the planted command is found at open', () => {
+      fs.writeFileSync(path.join(h, 'auth.json'), '{}')
+      const cfg = config({ checkFile: authCheck() })
+      openGuard(cfg, NOW)
+      plantCommand()
+      expect(openGuard(cfg, NOW)).toMatchObject({ ok: true, quarantine: { quarantined: 1, commandKey: true } })
+    })
+  })
+
+  describe('a move that fails part-way', () => {
+    /** Two planted files; the second quarantine move fails (EACCES, not EXDEV). Restored by `vi.restoreAllMocks`. */
+    function failSecondMove(): void {
+      const real = fs.renameSync.bind(fs)
+      let moves = 0
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (String(to).startsWith(path.join(stateDir, 'quarantine')) && ++moves === 2) throw Object.assign(new Error('denied'), { code: 'EACCES' })
+        real(from, to)
+      })
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('close: throws with what was already moved, and leaves the baseline open', () => {
+      const cfg = config()
+      openGuard(cfg, NOW)
+      fs.writeFileSync(path.join(h, 'settings.json'), 'planted')
+      fs.writeFileSync(path.join(h, 'trust.json'), 'planted')
+      failSecondMove()
+
+      let caught: unknown
+      try {
+        closeGuard(cfg, NOW)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(GuardSweepError)
+      expect((caught as GuardSweepError).outcome).toMatchObject({ quarantined: 1, incomplete: true })
+      expect(quarantined()).toHaveLength(1)
+      expect(readJson().state).toBe('open')
+    })
+
+    it('open: refuses, reports the file that was moved, and keeps the old baseline', () => {
+      const cfg = config()
+      openGuard(cfg, NOW)
+      const before = fs.readFileSync(baselineFile(), 'utf8')
+      fs.writeFileSync(path.join(h, 'settings.json'), 'planted')
+      fs.writeFileSync(path.join(h, 'trust.json'), 'planted')
+      failSecondMove()
+
+      const result = openGuard(cfg, NOW)
+
+      expect(result).toMatchObject({ ok: false, detail: OPEN_REFUSED, quarantine: { quarantined: 1, incomplete: true } })
+      expect(quarantined()).toHaveLength(1)
+      expect(fs.readFileSync(baselineFile(), 'utf8')).toBe(before)
+    })
+
+    it('open: a failure before anything moved adds no quarantine to the refusal', () => {
+      const cfg = config()
+      openGuard(cfg, NOW)
+      fs.writeFileSync(path.join(h, 'settings.json'), 'planted')
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        throw Object.assign(new Error('denied'), { code: 'EACCES' })
+      })
+
+      expect(openGuard(cfg, NOW)).toEqual({ ok: false, detail: OPEN_REFUSED })
     })
   })
 })

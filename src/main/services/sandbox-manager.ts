@@ -49,6 +49,7 @@ import type { PlanMountsFacts, DocsRootFacts, OldMount, ParsedInspect } from './
 import { AGENT_IDS, LEGACY_AGENT_ID, getDescriptor, sandboxAgents } from '../agents/descriptors'
 import type { AgentId } from '../agents/descriptors'
 import type { AgentConfigResult, AgentHandler, AgentMountSpec, QuarantineOutcome, SandboxCtx } from '../agents/handler'
+import { GuardSweepError } from '../agents/handler'
 import { getHandler } from '../agents/registry'
 import type { PermMode } from '../agents/claude/handler'
 import { effectiveAllowlist, userAllowlist } from './sandbox-allowlist'
@@ -694,7 +695,14 @@ async function buildMountPlanContext(
  * already exists, so this is safe to call on every `ensureContainer`/
  * `recreate`, not just the first one.
  */
-function precreateMountTargets(paths: SandboxPaths, repo: string, wt: string, slug: string, agentId: AgentId): AgentConfigResult {
+function precreateMountTargets(
+  paths: SandboxPaths,
+  repo: string,
+  wt: string,
+  slug: string,
+  agentId: AgentId,
+  deferSignInCheck = false,
+): AgentConfigResult {
   fs.mkdirSync(path.join(wt, '.rix'), { recursive: true })
   fs.mkdirSync(cardDir(paths, slug), { recursive: true, mode: 0o700 })
   fs.mkdirSync(path.join(repo, '.git', 'hooks'), { recursive: true })
@@ -704,7 +712,7 @@ function precreateMountTargets(paths: SandboxPaths, repo: string, wt: string, sl
   if (!events.ok) return events
   // The agent's own sources and nested mount targets (for Claude: `~/.claude/channels`, the read-only config
   // sources, the settings copy and the first `claude.json` seed).
-  return sandboxHandler(agentId).prepare({ paths, slug, workTree: wt }, 'plan')
+  return sandboxHandler(agentId).prepare({ paths, slug, workTree: wt, ...(deferSignInCheck ? { deferSignInCheck: true } : {}) }, 'plan')
 }
 
 /**
@@ -1207,7 +1215,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     await stopBestEffort(c)
     const observed = await observeContainer(c)
     if (observed !== 'stopped' && observed !== 'absent') return false
-    runAfterStop(slug, agentId)
+    await runAfterStop(slug, agentId)
     return true
   }
 
@@ -1226,7 +1234,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     const wt = worktreePath(paths, slug)
 
     if (!(await settleOrphanContainer(slug, agentId))) return { ok: false, code: 'CONTAINER_FAILED' }
-    const prepared = precreateMountTargets(paths, repo, wt, slug, agentId)
+    const prepared = precreateMountTargets(paths, repo, wt, slug, agentId, await signInCheckDeferred(slug, agentId))
     raiseQuarantine(slug, agentId, prepared.quarantine) // also when the guard refuses: what it moved is never silent
     if (!prepared.ok) return configInvalid(agentId, prepared)
 
@@ -1345,7 +1353,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     const wt = worktreePath(paths, slug)
 
     if (!(await settleOrphanContainer(slug, agentId))) return { ok: false, code: 'FAILED' }
-    const prepared = precreateMountTargets(paths, repo, wt, slug, agentId)
+    const prepared = precreateMountTargets(paths, repo, wt, slug, agentId, await signInCheckDeferred(slug, agentId))
     raiseQuarantine(slug, agentId, prepared.quarantine)
     if (!prepared.ok) return configInvalid(agentId, prepared)
 
@@ -1847,6 +1855,8 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     if (!outcome) return
     if (outcome.quarantined > 0 || outcome.authRecreated) {
       log.info(`[sandbox-manager] ${agentId} guard for ${slug} quarantined ${outcome.quarantined} item(s)`)
+      // Several files with no common folder to name: the notice names the handler's quarantine folder instead.
+      const folder = outcome.destination === null && outcome.quarantined > 0 ? quarantineFolderOf(slug, agentId) : null
       notify({
         kind: 'agent-files-quarantined',
         slug,
@@ -1854,13 +1864,58 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
         count: outcome.quarantined,
         file: outcome.shown,
         destination: outcome.destination,
+        ...(folder !== null ? { folder } : {}),
+        ...(outcome.pinBroken ? { pinBroken: true as const } : {}),
         ...(outcome.commandKey ? { commandKey: true as const } : {}),
         ...(outcome.authRecreated ? { authRecreated: true as const } : {}),
       })
     }
     if (outcome.incomplete) {
       log.warn(`[sandbox-manager] ${agentId} guard for ${slug} could not finish its check`)
-      notify({ kind: 'agent-guard-incomplete', slug, agentId, ...(outcome.lostBaseline ? { lostBaseline: true } : {}) })
+      notify({
+        kind: 'agent-guard-incomplete',
+        slug,
+        agentId,
+        ...(outcome.lostBaseline ? { lostBaseline: true } : {}),
+        ...(outcome.pinBroken ? { pinBroken: true as const } : {}),
+        ...(outcome.checkFailed ? { checkFailed: true as const } : {}),
+      })
+    }
+  }
+
+  /** The agent's quarantine folder as the user sees it, or null (no handler hook, nothing there yet, or it failed). Never throws. */
+  function quarantineFolderOf(slug: string, agentId: AgentId): string | null {
+    try {
+      const paths = sandboxPaths(realHome)
+      return getHandler(agentId).sandbox?.quarantineFolder?.({ paths, slug, workTree: worktreePath(paths, slug) }) ?? null
+    } catch (err) {
+      log.warn(`[sandbox-manager] quarantineFolder failed for ${agentId}: ${String(err)}`)
+      return null
+    }
+  }
+
+  /** `<slug>:<agent>` whose last sweep left the shared sign-in check for later: another sandbox of that agent was running. */
+  const deferredSignInChecks = new Set<string>()
+
+  /**
+   * Is a sandbox of this agent running in ANOTHER workspace? Only for an agent whose guard checks a shared sign-in file
+   * (`defersSignInCheck`): that file must not be moved under a live session's mount. A container that can't be
+   * observed counts as running (the check waits; the baseline stays open).
+   */
+  async function signInCheckDeferred(slug: string, agentId: AgentId): Promise<boolean> {
+    if (!getHandler(agentId).sandbox?.defersSignInCheck) return false
+    try {
+      const others = stateSlugs().filter((other) => other !== slug)
+      if (others.some((other) => hasTrackedSession(other, agentId))) return true
+      for (const other of others) {
+        const observed = await observeContainer(containerName(other, agentId))
+        if (observed !== 'stopped' && observed !== 'absent') return true
+      }
+      return false
+    } catch (err) {
+      // Never fails a stop or a start: when it can't tell, the check is deferred (a violation is still reset in place).
+      log.warn(`[sandbox-manager] could not tell whether another ${agentId} sandbox runs: ${String(err)}`)
+      return true
     }
   }
 
@@ -1869,15 +1924,22 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
    * session left behind, and raises the notices for what it found. Best effort: a throwing hook is logged by agent
    * and never fails the stop. A no-op for an agent without `afterStop` (Claude's has none).
    */
-  function runAfterStop(slug: string, agentId: AgentId): void {
+  async function runAfterStop(slug: string, agentId: AgentId): Promise<void> {
     const afterStop = getHandler(agentId).sandbox?.afterStop
     if (!afterStop) return
+    const deferSignInCheck = await signInCheckDeferred(slug, agentId)
+    const key = `${slug}:${agentId}`
+    if (deferSignInCheck) deferredSignInChecks.add(key)
+    else deferredSignInChecks.delete(key)
     try {
       const paths = sandboxPaths(realHome)
-      const outcome = afterStop({ paths, slug, workTree: worktreePath(paths, slug) })
+      const outcome = afterStop({ paths, slug, workTree: worktreePath(paths, slug), ...(deferSignInCheck ? { deferSignInCheck: true } : {}) })
       raiseQuarantine(slug, agentId, outcome)
     } catch (err) {
       log.warn(`[sandbox-manager] ${agentId} afterStop failed for ${slug}: ${String(err)}`)
+      // A sweep that threw may have left planted files on the host: say so, with what it moved before it failed.
+      const moved = err instanceof GuardSweepError ? err.outcome : { quarantined: 0, shown: null, destination: null }
+      raiseQuarantine(slug, agentId, { ...moved, incomplete: true })
     }
   }
 
@@ -1923,7 +1985,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
             log.warn(`[sandbox-manager] docker rm failed for ${slug}: ${describeDockerError(err)}`)
           }
         }
-        runAfterStop(slug, agentId)
+        await runAfterStop(slug, agentId)
       }
 
       // 6. The discovery source stays (only Delete removes it).
@@ -1941,6 +2003,10 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
         sessionModes.delete(slug)
       }
       endings.delete(slug)
+      // A sign-in check that waited for this session (another workspace's sweep) runs now that it is no longer tracked.
+      if (deferredSignInChecks.size > 0) {
+        void sweepEndedSessions().catch((err) => log.warn(`[sandbox-manager] deferred sign-in check failed: ${String(err)}`))
+      }
       // 7.
       pushChanged(slug)
       log.info(`[sandbox-manager] ending complete for ${slug} (${stopUnconfirmed ? 'stop unconfirmed' : 'stopped'})`)
@@ -1963,7 +2029,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
         observed = await observeContainer(c)
       }
       if (observed !== 'stopped' && observed !== 'absent') return false // still running, or the daemon can't say
-      runAfterStop(slug, agentId) // the stop is confirmed only now
+      await runAfterStop(slug, agentId) // the stop is confirmed only now
       sessionStates.delete(slug)
       sessionModes.delete(slug)
       pushChanged(slug)
@@ -2051,7 +2117,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
     } finally {
       clearTimeout(capTimer)
     }
-    runAfterStop(slug, agentId) // a stopped quit: the stop above was confirmed by `docker stop` itself
+    await runAfterStop(slug, agentId) // a stopped quit: the stop above was confirmed by `docker stop` itself
   }
 
   // ── reconcile, status, summaries, hand off (§3.9.5, §3.13.3) ───────────────
@@ -2140,7 +2206,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
           const observed = await observeContainer(containerName(slug, agentId))
           if (observed !== 'stopped' && observed !== 'absent') return
           log.info(`[sandbox-manager] reconcile: sweeping the ended ${agentId} session for ${slug}`)
-          runAfterStop(slug, agentId)
+          await runAfterStop(slug, agentId)
         })
       }
     }
@@ -2197,7 +2263,7 @@ export function createSandboxManager(deps: SandboxManagerDeps, callbacks: Sandbo
         await stopBestEffort(name)
         // The agent's after-stop sweep runs only once the container is confirmed down.
         const observed = await observeContainer(name)
-        if (observed === 'stopped' || observed === 'absent') runAfterStop(slug, agentId)
+        if (observed === 'stopped' || observed === 'absent') await runAfterStop(slug, agentId)
       })
     }
 

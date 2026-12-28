@@ -200,6 +200,37 @@ describe('precreatePiHome', () => {
     expect(mode(inAgent('auth.json'))).toBe(0o600)
   })
 
+  it('creates tmp 0700, and pi-debug.log and crashes.json empty 0600, when absent', () => {
+    ranHost()
+    expect(precreatePiHome(paths)).toEqual({ ok: true })
+    expect(mode(inAgent('tmp'))).toBe(0o700)
+    for (const name of ['pi-debug.log', 'crashes.json']) {
+      expect(fs.readFileSync(inAgent(name), 'utf8')).toBe('')
+      expect(mode(inAgent(name))).toBe(0o600)
+    }
+  })
+
+  it('keeps existing contents of pi-debug.log and refuses a symlinked tmp, pi-debug.log or crashes.json', () => {
+    ranHost()
+    fs.writeFileSync(inAgent('pi-debug.log'), 'kept')
+    expect(precreatePiHome(paths)).toEqual({ ok: true })
+    expect(fs.readFileSync(inAgent('pi-debug.log'), 'utf8')).toBe('kept')
+
+    const target = path.join(home, 'elsewhere')
+    fs.mkdirSync(target)
+    fs.writeFileSync(path.join(target, 'f'), 'x')
+    for (const [name, link] of [['tmp', target], ['crashes.json', path.join(target, 'f')], ['pi-debug.log', path.join(target, 'f')]] as const) {
+      const file = inAgent(name)
+      fs.rmSync(file, { recursive: true, force: true })
+      fs.symlinkSync(link, file)
+      expect(precreatePiHome(paths)).toMatchObject({ ok: false, detail: expect.stringContaining(`~/.pi/agent/${name}`) })
+      expect(piReadiness(paths)).toEqual({ ok: false, code: 'config-invalid' })
+      fs.rmSync(file)
+      if (name === 'tmp') fs.mkdirSync(file)
+      else fs.writeFileSync(file, '')
+    }
+  })
+
   it('never overwrites an existing auth.json or a user dir', () => {
     signedInHost()
     fs.mkdirSync(inAgent('skills'), { mode: 0o755 })
@@ -245,6 +276,7 @@ describe('precreatePiState', () => {
     expect(precreatePiState(paths, SLUG)).toEqual({ ok: true })
     const s = piStatePaths(paths, SLUG)
     expect(mode(s.sessions)).toBe(0o700)
+    expect(mode(s.tmp)).toBe(0o700)
     expect(mode(s.quarantine)).toBe(0o700)
     expect(precreatePiState(paths, SLUG)).toEqual({ ok: true })
   })
@@ -313,6 +345,13 @@ describe('refusePiHostSockets', () => {
     await withSocket(inAgent('x', 's.sock'), () => {
       const result = refusePiHostSockets(paths)
       expect(result.ok === false && result.detail).toContain('~/.pi/agent/x/s.sock is a socket')
+    })
+  })
+
+  it('does not look in ~/.pi/agent/tmp, which the container never sees (shadowed)', async () => {
+    signedInHost()
+    await withSocket(inAgent('tmp', 's.sock'), () => {
+      expect(refusePiHostSockets(paths)).toEqual({ ok: true })
     })
   })
 
@@ -449,16 +488,40 @@ describe('piMounts', () => {
     const mounts = piMounts(paths, SLUG)
     expect(mounts[0]).toEqual({ source: paths.piHome, target: paths.piHome, readonly: false })
     expect(mounts[1]).toEqual({ source: paths.piAgentDir, target: paths.piAgentDir, readonly: false })
-    expect(mounts.slice(2, -1).every((m) => m.readonly)).toBe(true)
+    // auth.json is the one rw file mount, straight after `H` and before the read-only overlays (H1).
+    expect(mounts[2]).toEqual({ source: inAgent('auth.json'), target: inAgent('auth.json'), readonly: false })
+    expect(mounts.slice(3, -2).every((m) => m.readonly)).toBe(true)
+    // The host-written files are read-only mounts; `H/tmp` is the per-workspace shadow (rw), just before the sessions dir.
+    const targets = mounts.map((m) => m.target)
+    expect(targets).toEqual(expect.arrayContaining([inAgent('pi-debug.log'), inAgent('crashes.json')]))
+    expect(mounts.find((m) => m.target === inAgent('pi-debug.log'))?.readonly).toBe(true)
+    expect(mounts.find((m) => m.target === inAgent('crashes.json'))?.readonly).toBe(true)
+    expect(mounts[mounts.length - 2]).toEqual({ source: piStatePaths(paths, SLUG).tmp, target: inAgent('tmp'), readonly: false })
     expect(mounts[mounts.length - 1]).toEqual({
       source: piStatePaths(paths, SLUG).sessions,
       target: piStatePaths(paths, SLUG).sessions,
       readonly: false,
     })
-    // Every overlay is mounted over itself, and none is auth.json (the sign-in stays writable).
-    for (const m of mounts.slice(2, -1)) expect(m.source).toBe(m.target)
-    expect(mounts.map((m) => m.target)).not.toContain(inAgent('auth.json'))
+    // Every mount is over itself, except the tmp shadow.
+    for (const m of mounts.slice(2, -2)) expect(m.source).toBe(m.target)
     expect(new Set(mounts.map((m) => m.target)).size).toBe(mounts.length)
+  })
+
+  it('skips the auth.json mount when the file is absent, and never creates it', () => {
+    ranHost()
+    preparePiConfig(paths, SLUG)
+    fs.rmSync(inAgent('auth.json'))
+    expect(piMounts(paths, SLUG).map((m) => m.target)).not.toContain(inAgent('auth.json'))
+    expect(fs.existsSync(inAgent('auth.json'))).toBe(false)
+  })
+
+  it('refuses a symlinked auth.json at prepare, and throws at mounts if it became one after', () => {
+    signedInHost()
+    preparePiConfig(paths, SLUG)
+    fs.rmSync(inAgent('auth.json'))
+    fs.writeFileSync(path.join(home, 'tok'), '{}')
+    fs.symlinkSync(path.join(home, 'tok'), inAgent('auth.json'))
+    expect(() => piMounts(paths, SLUG)).toThrow('~/.pi/agent/auth.json is a symbolic link')
   })
 
   it('always overlays the precreated host dirs, including sessions, and only existing optional entries', () => {
@@ -513,6 +576,8 @@ describe('clearPiState', () => {
     const s = piStatePaths(paths, SLUG)
     fs.mkdirSync(s.sessions, { recursive: true })
     fs.writeFileSync(path.join(s.sessions, 'a.jsonl'), 'x')
+    fs.mkdirSync(s.tmp)
+    fs.writeFileSync(path.join(s.tmp, 't'), 'x')
     fs.mkdirSync(s.quarantine)
     fs.writeFileSync(path.join(s.quarantine, 'kept'), 'x')
     fs.writeFileSync(s.baseline, '{}')
@@ -520,6 +585,7 @@ describe('clearPiState', () => {
 
     clearPiState(paths, SLUG, true)
     expect(fs.existsSync(s.sessions)).toBe(false)
+    expect(fs.existsSync(s.tmp)).toBe(false)
     expect(fs.existsSync(s.baseline)).toBe(true)
 
     clearPiState(paths, SLUG)

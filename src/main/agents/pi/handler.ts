@@ -25,14 +25,16 @@ export const PI_HANDLER = defineAgent('pi', {
   sandbox: {
     readiness: (paths) => piReadiness(paths),
     // 'plan' precreates, writes the config and opens the guard last, so its baseline includes what precreate added.
-    prepare: (ctx, phase) => (phase === 'plan' ? preparePiSession(ctx.paths, ctx.slug) : { ok: true }),
+    prepare: (ctx, phase) => (phase === 'plan' ? preparePiSession(ctx.paths, ctx.slug, { deferFileCheck: ctx.deferSignInCheck }) : { ok: true }),
     mounts: ({ paths, slug }: SandboxCtx): readonly AgentMountSpec[] => piMounts(paths, slug),
     launch: ({ paths, slug }, { permissionMode }) => {
       if (permissionMode !== 'skip') throw new Error('pi: the sandbox only offers skip permissions')
       return piLaunch(paths, slug)
     },
     cleanup: ({ paths, slug }, opts) => cleanupPiSession(paths, slug, opts?.containerAbsent ?? true),
-    afterStop: ({ paths, slug }) => closePiGuard(paths, slug),
+    // The sign-in file is shared by every Pi sandbox: while another one runs, its check waits (the baseline stays open).
+    defersSignInCheck: true,
+    afterStop: ({ paths, slug, deferSignInCheck }) => closePiGuard(paths, slug, Date.now(), { deferFileCheck: deferSignInCheck }),
     quarantineFolder: ({ paths, slug }) => piQuarantineFolder(paths, slug),
     sweepPending: ({ paths, slug }) => piGuardIsOpen(paths, slug),
   },

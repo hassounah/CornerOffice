@@ -35,6 +35,8 @@ export { writeOwnedFile }
 // copy only: a message names a file, never its contents.
 // ---------------------------------------------------------------------------
 
+/** The sign-in file in `H`: mounted on its own when it exists (never created here). */
+const AUTH_FILE = 'auth.json'
 /** Mount targets in `H`, precreated empty when absent. */
 const HOST_FILES = ['.env', 'AGENTS.md', 'config.toml'] as const
 /** `H` entries that are mounted read-only over themselves from the host: the code, prompts and instructions Codex loads. `packages` holds the standalone Codex binaries and the daemon package. */
@@ -294,6 +296,9 @@ export function codexMounts(paths: SandboxPaths, slug: string): { source: string
   const h = (name: string): string => path.join(paths.codexDir, name)
   const mounts = [
     { source: paths.codexDir, target: paths.codexDir, readonly: false },
+    // The sign-in as a file mount of its own: Codex can write it in place, but the container can't replace or unlink it
+    // (a link would make the host's Codex write its credentials elsewhere). Absent: no mount, readiness asks to sign in.
+    ...(entryState(h(AUTH_FILE), 'file') === 'ok' ? [{ source: h(AUTH_FILE), target: h(AUTH_FILE), readonly: false }] : []),
     { source: s.configOverlay, target: h('config.toml'), readonly: true },
     { source: s.env, target: h('.env'), readonly: true },
     ...HOST_READONLY_ENTRIES.map((name) => ({ source: h(name), target: h(name), readonly: true })),
@@ -319,7 +324,10 @@ function verifyCodexMountSources(home: string): AgentConfigResult {
   return verifyMountSources(
     home,
     '~/.codex',
-    HOST_READONLY_ENTRIES.map((name) => ({ name, kind: name === 'AGENTS.md' ? ('file' as const) : ('dir' as const) })),
+    [
+      ...HOST_READONLY_ENTRIES.map((name) => ({ name, kind: name === 'AGENTS.md' ? ('file' as const) : ('dir' as const) })),
+      { name: AUTH_FILE, kind: 'file' as const },
+    ],
     inGuardNameSet,
   )
 }
@@ -339,7 +347,7 @@ export function codexReadiness(paths: SandboxPaths): AgentReadiness {
   if (!homeIsRealDir(paths.codexDir)) return { ok: false, code: 'never-run' }
   const store = authStore(paths)
   if (store !== null && store !== 'file') return { ok: false, code: 'keyring' }
-  if (entryState(path.join(paths.codexDir, 'auth.json'), 'file') !== 'ok') return { ok: false, code: 'not-signed-in' }
+  if (entryState(path.join(paths.codexDir, AUTH_FILE), 'file') !== 'ok') return { ok: false, code: 'not-signed-in' }
   if (homeEntryBroken(paths)) return { ok: false, code: 'config-invalid' }
   return { ok: true }
 }
